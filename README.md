@@ -132,6 +132,19 @@ entities:
 Entity ids depend on your device naming; check the Frame Photo Sets device
 page for the exact ids.
 
+For a progress bar while a set loads, add a gauge (or your favourite bar
+card) for the progress sensor; its `message` attribute says what is
+happening right now, e.g. "uploading IMG_001.jpg (3/21)":
+
+```yaml
+type: gauge
+entity: sensor.frame_photo_sets_load_progress
+name: Loading photo set
+min: 0
+max: 100
+unit: "%"
+```
+
 ## Entities and services
 
 | Entity | Purpose |
@@ -141,6 +154,7 @@ page for the exact ids.
 | `button.…_save_mattes_to_folder` | Save the TV's current mattes into the loaded set |
 | `button.…_refresh_photo_sets` | Rescan the root folder now |
 | `sensor.…_loaded_photo_set` | Loaded set, status, and last result in attributes |
+| `sensor.…_load_progress` | Load/save progress in percent, with phase, message, and step counts in attributes |
 
 Services: `frame_photo_sets.load_set` (`set`, `dry_run`),
 `frame_photo_sets.save_mattes` (`set`), `frame_photo_sets.refresh`.

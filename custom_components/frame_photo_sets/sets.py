@@ -395,6 +395,13 @@ def record_plan_results(
     return manifest
 
 
+def progress_percent(done: int, total: int) -> int:
+    """Whole-number percent complete, clamped to 0-100."""
+    if total <= 0:
+        return 0
+    return max(0, min(100, round(done * 100 / total)))
+
+
 def unwrap_service_response(response: Any, entity_id: str) -> dict[str, Any]:
     """Normalise an entity-service response to the result dict.
 

@@ -196,6 +196,15 @@ def test_invalid_matte_rejected() -> None:
     assert sets.validate_matte("none", "test") == "none"
 
 
+def test_progress_percent() -> None:
+    assert sets.progress_percent(0, 0) == 0
+    assert sets.progress_percent(0, 10) == 0
+    assert sets.progress_percent(1, 3) == 33
+    assert sets.progress_percent(2, 3) == 67
+    assert sets.progress_percent(10, 10) == 100
+    assert sets.progress_percent(11, 10) == 100
+
+
 def test_unwrap_service_response() -> None:
     assert sets.unwrap_service_response(
         {"media_player.frame": {"artwork": []}}, "media_player.frame"

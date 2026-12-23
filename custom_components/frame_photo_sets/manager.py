@@ -40,6 +40,7 @@ from .sets import (
     load_manifest,
     match_thumbnails,
     plan_load,
+    progress_percent,
     record_plan_results,
     save_manifest,
     scan_set,
@@ -70,6 +71,13 @@ class FrameSetsManager:
         self.status = "idle"
         self.last_result: dict[str, Any] | None = None
         self.last_error: str | None = None
+        # Load/save progress for the progress-bar sensor.  Percent is None
+        # until the first real load or save runs.
+        self.progress_percent: int | None = None
+        self.progress_done = 0
+        self.progress_total = 0
+        self.progress_phase = "idle"
+        self.progress_message = "idle"
 
     # -- configuration -----------------------------------------------------
     @property
@@ -137,6 +145,29 @@ class FrameSetsManager:
         self.status = status
         self.last_error = error
         self._notify()
+
+    def _set_progress(
+        self, phase: str, message: str, *, done: int | None = None,
+        total: int | None = None,
+    ) -> None:
+        """Update the progress-bar sensor and the status text together."""
+        if done is not None:
+            self.progress_done = done
+        if total is not None:
+            self.progress_total = total
+        self.progress_phase = phase
+        self.progress_message = message
+        self.progress_percent = progress_percent(
+            self.progress_done, self.progress_total
+        )
+        self.status = message
+        self._notify()
+
+    def _advance_progress(self, phase: str, message: str) -> None:
+        self._set_progress(
+            phase, message,
+            done=min(self.progress_done + 1, self.progress_total),
+        )
 
     async def async_select_set(self, set_name: str) -> None:
         self.selected_set = validate_set_name(set_name)
@@ -291,7 +322,9 @@ class FrameSetsManager:
 
     async def _async_save_mattes_locked(self, set_name: str) -> dict[str, Any]:
         self.busy = True
-        self._set_status(f"saving mattes for {set_name}")
+        self._set_progress(
+            "saving", f"saving mattes for {set_name}", done=0, total=1
+        )
         try:
             tv_artwork = await self._async_tv_artwork()
             plan, manifest = await self._async_plan(set_name, tv_artwork)
@@ -311,9 +344,12 @@ class FrameSetsManager:
             }
             self.last_result = result
             await self._async_persist()
-            self._set_status("idle")
+            self._set_progress("done", f"mattes saved for {set_name}", done=1)
+            self.status = "idle"
+            self._notify()
             return result
         except (FrameSetsError, HomeAssistantError) as err:
+            self._set_progress("error", f"saving mattes failed: {err}")
             self._set_status("error", str(err))
             raise HomeAssistantError(str(err)) from err
         finally:
@@ -332,7 +368,13 @@ class FrameSetsManager:
         self, set_name: str, *, dry_run: bool
     ) -> dict[str, Any]:
         self.busy = True
-        self._set_status(f"{'planning' if dry_run else 'loading'} {set_name}")
+        if dry_run:
+            self._set_status(f"planning {set_name}")
+        else:
+            self._set_progress(
+                "planning", f"loading {set_name}: checking the Frame",
+                done=0, total=0,
+            )
         try:
             tv_artwork = await self._async_tv_artwork()
             plan, manifest = await self._async_plan(set_name, tv_artwork)
@@ -352,10 +394,32 @@ class FrameSetsManager:
                 self._set_status("idle")
                 return summary
 
+            switching = bool(self.loaded_set and self.loaded_set != set_name)
+            total_steps = (
+                len(plan["upload"])
+                + len(plan["matte_updates"])
+                + len(plan["delete"])
+                + 1  # final verify against the TV
+                + (1 if switching else 0)  # saving outgoing mattes
+            )
+            self._set_progress(
+                "loading",
+                f"loading {set_name}: {len(plan['keep'])} keep, "
+                f"{len(plan['upload'])} upload, {len(plan['delete'])} delete",
+                done=0,
+                total=total_steps,
+            )
+
             # Switching sets: capture the outgoing set's mattes from the TV
             # before this set's mattes overwrite any shared photos.
-            if self.loaded_set and self.loaded_set != set_name:
+            if switching:
+                self._set_progress(
+                    "saving", f"saving mattes for {self.loaded_set}"
+                )
                 await self._async_save_outgoing(tv_artwork)
+                self._advance_progress(
+                    "loading", f"loading {set_name}"
+                )
 
             content_ids: dict[str, str] = {}
             failures: list[dict[str, str]] = []
@@ -365,8 +429,9 @@ class FrameSetsManager:
             for index, item in enumerate(uploads):
                 if index and throttle > 0:
                     await asyncio.sleep(throttle)
-                self._set_status(
-                    f"uploading {item['filename']} ({index + 1}/{len(uploads)})"
+                self._set_progress(
+                    "uploading",
+                    f"uploading {item['filename']} ({index + 1}/{len(uploads)})",
                 )
                 try:
                     result = await self._async_tv_call(
@@ -389,6 +454,10 @@ class FrameSetsManager:
                     failures.append(
                         {"filename": item["filename"], "error": str(err)}
                     )
+                self._advance_progress(
+                    "uploading",
+                    f"uploaded {index + 1}/{len(uploads)}",
+                )
 
             # Persist what we now know before going further, so a retry
             # keeps successful uploads instead of duplicating them.
@@ -402,10 +471,13 @@ class FrameSetsManager:
                 return await self._async_finish(summary, set_name, loaded=False)
 
             # Apply this set's mattes to the photos that were kept.
-            for item in plan["photos"]:
-                if not item["matte_update"]:
-                    continue
-                self._set_status(f"setting matte on {item['filename']}")
+            matte_items = [p for p in plan["photos"] if p["matte_update"]]
+            for index, item in enumerate(matte_items):
+                self._set_progress(
+                    "mattes",
+                    f"setting matte on {item['filename']} "
+                    f"({index + 1}/{len(matte_items)})",
+                )
                 try:
                     await self._async_tv_call(
                         "art_change_matte",
@@ -419,24 +491,37 @@ class FrameSetsManager:
                     failures.append(
                         {"filename": item["filename"], "error": str(err)}
                     )
+                self._advance_progress(
+                    "mattes", f"mattes set {index + 1}/{len(matte_items)}"
+                )
             if failures:
                 summary.update(success=False, failed=failures)
                 return await self._async_finish(summary, set_name, loaded=False)
 
             # Everything the set needs is on the TV; now remove the rest of
             # My Photos.  Art Store content is never in this list.
-            for content_id in plan["delete"]:
-                self._set_status(f"deleting {content_id} from the Frame")
+            for index, content_id in enumerate(plan["delete"]):
+                self._set_progress(
+                    "deleting",
+                    f"deleting {content_id} from the Frame "
+                    f"({index + 1}/{len(plan['delete'])})",
+                )
                 try:
                     await self._async_tv_call(
                         "art_delete", {"content_id": content_id}
                     )
                 except (FrameSetsError, HomeAssistantError) as err:
                     failures.append({"filename": content_id, "error": str(err)})
+                self._advance_progress(
+                    "deleting",
+                    f"deleted {index + 1}/{len(plan['delete'])}",
+                )
 
             # Verify against the TV itself, and record the mattes it reports
             # (including the portrait variant) back into the manifest.
+            self._set_progress("verifying", f"verifying {set_name} on the Frame")
             final_artwork = await self._async_tv_artwork()
+            self._advance_progress("verifying", f"verified {set_name}")
             expected_ids = {
                 item["content_id"] or content_ids.get(item["filename"])
                 for item in plan["photos"]
@@ -471,6 +556,8 @@ class FrameSetsManager:
                 summary, set_name, loaded=not failures
             )
         except (FrameSetsError, HomeAssistantError) as err:
+            if not dry_run:
+                self._set_progress("error", f"loading {set_name} failed: {err}")
             self._set_status("error", str(err))
             raise HomeAssistantError(str(err)) from err
         finally:
@@ -529,11 +616,21 @@ class FrameSetsManager:
         self.last_result = summary
         await self._async_persist()
         await self.async_refresh()
-        self._set_status(
-            "idle" if summary["success"] else "error",
-            None
-            if summary["success"]
-            else f"{len(summary['failed'])} step(s) failed loading {set_name}; "
-            "see the status sensor",
-        )
+        if summary["success"]:
+            self._set_progress(
+                "done", f"loaded {set_name}",
+                done=self.progress_total, total=self.progress_total,
+            )
+            self._set_status("idle")
+        else:
+            self._set_progress(
+                "error",
+                f"loading {set_name} stopped: "
+                f"{len(summary['failed'])} step(s) failed",
+            )
+            self._set_status(
+                "error",
+                f"{len(summary['failed'])} step(s) failed loading {set_name}; "
+                "see the status sensor",
+            )
         return summary
