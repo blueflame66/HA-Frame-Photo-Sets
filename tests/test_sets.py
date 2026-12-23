@@ -1,0 +1,205 @@
+"""Tests for the pure planning logic (no Home Assistant needed)."""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(
+    0,
+    str(Path(__file__).resolve().parents[1] / "custom_components" / "frame_photo_sets"),
+)
+
+import sets
+
+
+def photo(filename: str, sha: str, size: int = 100) -> dict:
+    return {
+        "filename": filename,
+        "path": f"/media/Frame/Set/{filename}",
+        "size": size,
+        "sha256": sha,
+    }
+
+
+def tv(content_id: str, matte: str = "shadowbox_polar") -> dict:
+    return {
+        "content_id": content_id,
+        "category_id": "MY-C0002",
+        "matte_id": matte,
+        "portrait_matte_id": matte,
+    }
+
+
+def test_keep_upload_delete_and_matte_update() -> None:
+    manifest = {
+        "version": 1,
+        "photos": {
+            "keep.jpg": {
+                "sha256": "aaa",
+                "size": 100,
+                "content_id": "MY_F0001",
+                "matte_id": "modernthin_sand",
+            },
+            "gone-from-tv.jpg": {
+                "sha256": "bbb",
+                "size": 100,
+                "content_id": "MY_F9999",
+                "matte_id": "shadowbox_navy",
+            },
+        },
+    }
+    plan = sets.plan_load(
+        photos=[photo("keep.jpg", "aaa"), photo("gone-from-tv.jpg", "bbb"),
+                photo("new.jpg", "ccc")],
+        manifest=manifest,
+        tv_artwork=[tv("MY_F0001", "flexible_lavender"), tv("MY_F0002")],
+        default_matte_id="modernthin_polar",
+    )
+    assert plan["keep"] == ["keep.jpg"]
+    assert plan["upload"] == ["gone-from-tv.jpg", "new.jpg"]
+    assert plan["delete"] == ["MY_F0002"]
+    assert plan["matte_updates"] == ["keep.jpg"]
+    by_name = {p["filename"]: p for p in plan["photos"]}
+    assert by_name["keep.jpg"]["desired_matte_id"] == "modernthin_sand"
+    assert by_name["gone-from-tv.jpg"]["desired_matte_id"] == "shadowbox_navy"
+    assert by_name["new.jpg"]["desired_matte_id"] == "modernthin_polar"
+
+
+def test_changed_file_is_reuploaded_not_kept() -> None:
+    manifest = {
+        "photos": {
+            "a.jpg": {"sha256": "old", "content_id": "MY_F0001",
+                      "matte_id": "shadowbox_sage"}
+        }
+    }
+    plan = sets.plan_load(
+        photos=[photo("a.jpg", "new")],
+        manifest=manifest,
+        tv_artwork=[tv("MY_F0001")],
+        default_matte_id="modernthin_polar",
+    )
+    assert plan["upload"] == ["a.jpg"]
+    assert plan["delete"] == ["MY_F0001"]  # old copy removed after upload
+    assert plan["photos"][0]["desired_matte_id"] == "shadowbox_sage"
+
+
+def test_photo_shared_with_another_set_is_kept() -> None:
+    other = {
+        "Other": {
+            "photos": {
+                "shared.jpg": {"sha256": "aaa", "content_id": "MY_F0007",
+                               "matte_id": "shadowbox_black"}
+            }
+        }
+    }
+    plan = sets.plan_load(
+        photos=[photo("shared.jpg", "aaa")],
+        manifest={"photos": {}},
+        other_manifests=other,
+        tv_artwork=[tv("MY_F0007", "shadowbox_black")],
+        default_matte_id="modernthin_polar",
+    )
+    assert plan["keep"] == ["shared.jpg"]
+    assert plan["delete"] == []
+    # No matte saved in this set: keep the TV's matte, do not force default.
+    assert plan["photos"][0]["desired_matte_id"] is None
+    assert plan["matte_updates"] == []
+
+
+def test_duplicate_files_do_not_share_one_tv_copy() -> None:
+    manifest = {
+        "photos": {
+            "a.jpg": {"sha256": "aaa", "content_id": "MY_F0001",
+                      "matte_id": "shadowbox_sage"},
+            "b.jpg": {"sha256": "aaa", "content_id": "MY_F0001",
+                      "matte_id": "modernthin_navy"},
+        }
+    }
+    plan = sets.plan_load(
+        photos=[photo("a.jpg", "aaa"), photo("b.jpg", "aaa")],
+        manifest=manifest,
+        tv_artwork=[tv("MY_F0001", "shadowbox_sage")],
+        default_matte_id="modernthin_polar",
+    )
+    assert plan["keep"] == ["a.jpg"]
+    assert plan["upload"] == ["b.jpg"]
+
+
+def test_thumbnail_adoption_requires_unique_strict_match() -> None:
+    matches = sets.match_thumbnails(
+        {"a.jpg": 0b0, "b.jpg": 0xFFFF_FFFF_FFFF_FFFF, "c.jpg": None},
+        {"MY_F0001": 0b101, "MY_F0002": 0b110, "MY_F0003": 0xFFFF_FFFF_FFFF_FFF0},
+    )
+    # a.jpg is 2 bits from both MY_F0001 and MY_F0002: ambiguous, no match.
+    # b.jpg is 4 bits from MY_F0003: strict enough, unique.
+    assert matches == {"b.jpg": "MY_F0003"}
+
+
+def test_apply_tv_mattes_round_trip() -> None:
+    manifest = {
+        "photos": {
+            "a.jpg": {"content_id": "MY_F0001", "matte_id": "modernthin_polar"},
+            "b.jpg": {"content_id": "MY_F0002", "matte_id": "shadowbox_sage"},
+            "c.jpg": {"content_id": "MY_F0003"},
+        }
+    }
+    counts = sets.apply_tv_mattes(
+        manifest, [tv("MY_F0001", "shadowbox_antique"), tv("MY_F0002", "shadowbox_sage")]
+    )
+    assert counts == {"matched": 2, "changed": 2, "missing": 1}
+    assert manifest["photos"]["a.jpg"]["matte_id"] == "shadowbox_antique"
+    assert manifest["photos"]["a.jpg"]["portrait_matte_id"] == "shadowbox_antique"
+
+
+def test_manifest_save_load_and_corrupt_manifest(tmp_path: Path) -> None:
+    folder = tmp_path / "Christmas 2026"
+    folder.mkdir()
+    manifest = {"version": 1, "photos": {"a.jpg": {"matte_id": "shadowbox_sage"}}}
+    sets.save_manifest(folder, manifest)
+    assert sets.load_manifest(folder)["photos"]["a.jpg"]["matte_id"] == "shadowbox_sage"
+    assert json.loads((folder / "frame.json").read_text())["version"] == 1
+
+    (folder / "frame.json").write_text("{not json")
+    with pytest.raises(sets.FrameSetsError):
+        sets.load_manifest(folder)
+
+
+def test_scan_and_discover(tmp_path: Path) -> None:
+    root = tmp_path / "Frame"
+    (root / "Set A").mkdir(parents=True)
+    (root / "Set B").mkdir()
+    (root / ".hidden").mkdir()
+    (root / "loose.jpg").write_bytes(b"x")
+    (root / "Set A" / "one.jpg").write_bytes(b"one")
+    (root / "Set A" / "two.HEIC").write_bytes(b"two")
+    (root / "Set A" / "notes.txt").write_text("ignore me")
+    (root / "Set A" / "frame.json").write_text("{}")
+
+    assert sets.discover_sets(root) == ["Set A", "Set B"]
+    photos = sets.scan_set(root, "Set A")
+    assert [p["filename"] for p in photos] == ["one.jpg", "two.HEIC"]
+    assert all(len(p["sha256"]) == 64 for p in photos)
+
+    with pytest.raises(sets.FrameSetsError):
+        sets.scan_set(root, "../Set A")
+
+
+def test_invalid_matte_rejected() -> None:
+    with pytest.raises(sets.FrameSetsError):
+        sets.validate_matte("modern thin polar!", "test")
+    assert sets.validate_matte(" ModernThin_Polar ", "test") == "modernthin_polar"
+    assert sets.validate_matte("none", "test") == "none"
+
+
+def test_unwrap_service_response() -> None:
+    assert sets.unwrap_service_response(
+        {"media_player.frame": {"artwork": []}}, "media_player.frame"
+    ) == {"artwork": []}
+    assert sets.unwrap_service_response({"artwork": []}, "media_player.frame") == {
+        "artwork": []
+    }
+    assert sets.unwrap_service_response(None, "media_player.frame") == {}

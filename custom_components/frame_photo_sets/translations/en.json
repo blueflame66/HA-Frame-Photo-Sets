@@ -1,0 +1,49 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Frame Photo Sets",
+        "description": "Sets are subdirectories of the root folder, each holding photos and a frame.json matte manifest written by this integration. Requires the SamsungTV Smart integration for the Frame TV.",
+        "data": {
+          "media_player": "Frame TV media player",
+          "root_folder": "Root folder for photo sets",
+          "default_matte_id": "Default matte for new photos (type_colour, or none)",
+          "slideshow_duration": "Slideshow duration after loading a set",
+          "slideshow_shuffle": "Shuffle slideshow",
+          "throttle": "Delay between uploads",
+          "adopt_existing": "Recognise photos already on the TV by thumbnail match"
+        }
+      }
+    },
+    "error": {
+      "entity_not_found": "That media player entity does not exist",
+      "root_not_found": "That folder does not exist on the Home Assistant server",
+      "invalid_matte": "Matte must be 'none' or 'type_colour', e.g. modernthin_polar"
+    },
+    "abort": {
+      "already_configured": "Frame Photo Sets is already configured for this TV",
+      "single_instance_allowed": "Only one Frame Photo Sets entry is supported"
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Frame Photo Sets options",
+        "data": {
+          "media_player": "Frame TV media player",
+          "root_folder": "Root folder for photo sets",
+          "default_matte_id": "Default matte for new photos (type_colour, or none)",
+          "slideshow_duration": "Slideshow duration after loading a set",
+          "slideshow_shuffle": "Shuffle slideshow",
+          "throttle": "Delay between uploads",
+          "adopt_existing": "Recognise photos already on the TV by thumbnail match"
+        }
+      }
+    },
+    "error": {
+      "entity_not_found": "That media player entity does not exist",
+      "root_not_found": "That folder does not exist on the Home Assistant server",
+      "invalid_matte": "Matte must be 'none' or 'type_colour', e.g. modernthin_polar"
+    }
+  }
+}

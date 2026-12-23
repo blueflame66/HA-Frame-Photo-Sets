@@ -1,0 +1,37 @@
+load_set:
+  name: Load photo set
+  description: >-
+    Make the Frame's My Photos match a set folder: keep photos already on
+    the TV, upload only the missing ones with their saved mattes, apply the
+    set's mattes to kept photos, and delete My Photos that are not in the
+    set. Switching sets first saves the outgoing set's mattes to its folder.
+  fields:
+    set:
+      name: Photo set
+      description: Subdirectory name under the root folder. Defaults to the selected set.
+      example: "Christmas 2026"
+      selector:
+        text:
+    dry_run:
+      name: Dry run
+      description: Return the keep/upload/delete/matte plan without touching the TV or any folder.
+      default: false
+      selector:
+        boolean:
+
+save_mattes:
+  name: Save mattes to folder
+  description: >-
+    Read the mattes currently on the TV and write them into the loaded
+    set's frame.json, so they are reapplied next time the set is loaded.
+  fields:
+    set:
+      name: Photo set
+      description: Subdirectory name under the root folder. Defaults to the loaded set.
+      example: "Christmas 2026"
+      selector:
+        text:
+
+refresh:
+  name: Refresh photo sets
+  description: Rescan the root folder for set subdirectories.

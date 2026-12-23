@@ -1,0 +1,13 @@
+{
+  "domain": "frame_photo_sets",
+  "name": "Frame Photo Sets",
+  "codeowners": ["@blueflame66"],
+  "config_flow": true,
+  "documentation": "https://github.com/blueflame66/HA-Frame-Photo-Sets",
+  "integration_type": "service",
+  "iot_class": "local_polling",
+  "issue_tracker": "https://github.com/blueflame66/HA-Frame-Photo-Sets/issues",
+  "requirements": ["Pillow>=10.0"],
+  "single_config_entry": true,
+  "version": "0.1.0"
+}
