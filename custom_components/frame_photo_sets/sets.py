@@ -52,6 +52,11 @@ def validate_set_name(name: Any) -> str:
     return value
 
 
+# NAS/system folders that live beside the sets but are never photo sets
+# (@eaDir is Synology's thumbnail/metadata folder).
+IGNORED_SET_NAMES = {"@eadir", "#recycle", "@tmp", "lost+found"}
+
+
 def discover_sets(root: str | Path) -> list[str]:
     """Return sorted names of set subdirectories under ``root``."""
     root_path = Path(root)
@@ -60,7 +65,9 @@ def discover_sets(root: str | Path) -> list[str]:
     names = [
         entry.name
         for entry in root_path.iterdir()
-        if entry.is_dir() and not entry.name.startswith(".")
+        if entry.is_dir()
+        and not entry.name.startswith(".")
+        and entry.name.casefold() not in IGNORED_SET_NAMES
     ]
     return sorted(names, key=str.casefold)
 

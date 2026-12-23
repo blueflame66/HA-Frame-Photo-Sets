@@ -173,6 +173,7 @@ def test_scan_and_discover(tmp_path: Path) -> None:
     (root / "Set A").mkdir(parents=True)
     (root / "Set B").mkdir()
     (root / ".hidden").mkdir()
+    (root / "@eaDir").mkdir()  # Synology metadata folder, never a set
     (root / "loose.jpg").write_bytes(b"x")
     (root / "Set A" / "one.jpg").write_bytes(b"one")
     (root / "Set A" / "two.HEIC").write_bytes(b"two")

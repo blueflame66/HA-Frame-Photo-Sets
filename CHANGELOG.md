@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.1
+
+- NAS system folders such as Synology's `@eaDir` no longer appear as
+  photo sets in the selector.
+
 ## 0.1.0
 
 - First release: selectable photo sets under a root folder (default
