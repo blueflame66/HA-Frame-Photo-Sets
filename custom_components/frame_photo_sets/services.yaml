@@ -35,3 +35,18 @@ save_mattes:
 refresh:
   name: Refresh photo sets
   description: Rescan the root folder for set subdirectories.
+
+convert_set:
+  name: Convert photo set to FrameReady
+  description: >-
+    Convert every picture in a set to exactly 3840x2160 (landscape cropped,
+    portrait kept whole on a blurred fill) and write the results to the
+    Frame Ready Directory. Pictures whose output name already exists there
+    are skipped and logged as a warning.
+  fields:
+    set:
+      name: Photo set
+      description: Subdirectory name under the root folder. Defaults to the selected set.
+      example: "Christmas 2026"
+      selector:
+        text:

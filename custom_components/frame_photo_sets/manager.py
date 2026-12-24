@@ -24,6 +24,7 @@ from .const import (
     CONF_SLIDESHOW_DURATION,
     CONF_SLIDESHOW_SHUFFLE,
     CONF_THROTTLE,
+    DEFAULT_FRAME_READY_DIR,
     DEFAULT_MATTE_ID,
     DEFAULT_ROOT_FOLDER,
     DEFAULT_SLIDESHOW_DURATION,
@@ -34,6 +35,7 @@ from .const import (
     MY_PHOTOS_CATEGORY,
     SAMSUNG_DOMAIN,
 )
+from .convert import convert_image
 from .sets import (
     FrameSetsError,
     apply_tv_mattes,
@@ -85,6 +87,7 @@ class FrameSetsManager:
         # Device-select overrides for the default matte; None = use config.
         self._default_matte_type: str | None = None
         self._default_matte_colour: str | None = None
+        self._frame_ready_dir: str | None = None
 
     # -- configuration -----------------------------------------------------
     @property
@@ -136,6 +139,22 @@ class FrameSetsManager:
         await self._async_persist()
         self._notify()
 
+    @property
+    def frame_ready_dir(self) -> str:
+        return self._frame_ready_dir or DEFAULT_FRAME_READY_DIR
+
+    async def async_set_frame_ready_dir(self, value: str) -> None:
+        path = str(value or "").strip()
+        if not path.startswith("/"):
+            raise HomeAssistantError(
+                "Frame Ready Directory must be an absolute path, "
+                f"such as {DEFAULT_FRAME_READY_DIR}"
+            )
+        self._frame_ready_dir = path.rstrip("/") or "/"
+        await self._async_persist()
+        await self.async_refresh()
+        self._notify()
+
     # -- lifecycle ----------------------------------------------------------
     async def async_setup(self) -> None:
         stored = await self._store.async_load() or {}
@@ -146,6 +165,8 @@ class FrameSetsManager:
             self._default_matte_type = stored["default_matte_type"]
         if stored.get("default_matte_colour") in MATTE_COLOURS:
             self._default_matte_colour = stored["default_matte_colour"]
+        if stored.get("frame_ready_dir"):
+            self._frame_ready_dir = stored["frame_ready_dir"]
         await self.async_refresh()
         self._unsub_refresh = async_track_time_interval(
             self.hass, self._async_periodic_refresh, _REFRESH_INTERVAL
@@ -168,6 +189,7 @@ class FrameSetsManager:
                 "last_result": self.last_result,
                 "default_matte_type": self._default_matte_type,
                 "default_matte_colour": self._default_matte_colour,
+                "frame_ready_dir": self._frame_ready_dir,
             }
         )
 
@@ -222,7 +244,7 @@ class FrameSetsManager:
 
     async def async_refresh(self) -> list[str]:
         sets = await self.hass.async_add_executor_job(
-            discover_sets, self.root_folder
+            discover_sets, self.root_folder, self.frame_ready_dir
         )
         if sets != self.sets:
             self.sets = sets
@@ -267,7 +289,7 @@ class FrameSetsManager:
         root = Path(self.root_folder)
         manifest = load_manifest(root / target_set)
         others: dict[str, dict[str, Any]] = {}
-        for name in discover_sets(root):
+        for name in discover_sets(root, self.frame_ready_dir):
             if name == target_set:
                 continue
             try:
@@ -359,6 +381,119 @@ class FrameSetsManager:
         if not thumbnail_hashes:
             return {}
         return match_thumbnails(photo_hashes, thumbnail_hashes)
+
+
+    # -- FrameReady conversion ------------------------------------------------
+    async def async_convert_set(self, set_name: str | None = None) -> dict[str, Any]:
+        """Convert every picture in the selected set to 3840x2160.
+
+        Results go to the Frame Ready Directory.  A picture whose output
+        name already exists there is skipped and logged as a warning, so
+        re-running the button only converts new pictures.
+        """
+        target = validate_set_name(set_name or self.selected_set or "")
+        async with self._lock:
+            self.busy = True
+            self._set_progress(
+                "converting", f"converting {target} to FrameReady",
+                done=0, total=0,
+            )
+            try:
+                folder = Path(self.root_folder) / target
+                photos = await self.hass.async_add_executor_job(
+                    self._list_set_images, folder
+                )
+                if not photos:
+                    raise FrameSetsError(
+                        f"No pictures found in {folder}; nothing to convert"
+                    )
+                out_dir = Path(self.frame_ready_dir)
+                converted: list[str] = []
+                skipped: list[str] = []
+                failed: list[dict[str, str]] = []
+                self._set_progress(
+                    "converting",
+                    f"converting {len(photos)} picture(s) from {target}",
+                    done=0, total=len(photos),
+                )
+                for index, src in enumerate(photos):
+                    dst = out_dir / (src.stem + ".jpg")
+                    if dst.exists():
+                        _LOGGER.warning(
+                            "FrameReady: skipping %s, %s already exists",
+                            src.name, dst,
+                        )
+                        skipped.append(src.name)
+                    else:
+                        self._set_progress(
+                            "converting",
+                            f"converting {src.name} ({index + 1}/{len(photos)})",
+                        )
+                        try:
+                            await self.hass.async_add_executor_job(
+                                convert_image, src, dst
+                            )
+                            converted.append(dst.name)
+                        except Exception as err:  # noqa: BLE001 - report per file
+                            _LOGGER.warning(
+                                "FrameReady: could not convert %s: %s",
+                                src.name, err,
+                            )
+                            failed.append(
+                                {"filename": src.name, "error": str(err)}
+                            )
+                    self._advance_progress(
+                        "converting",
+                        f"converted {index + 1}/{len(photos)} from {target}",
+                    )
+                result = {
+                    "success": not failed,
+                    "set": target,
+                    "frame_ready_dir": str(out_dir),
+                    "converted": converted,
+                    "skipped_existing": skipped,
+                    "failed": failed,
+                    "finished_at": dt_util.now().isoformat(),
+                }
+                self.last_result = result
+                await self._async_persist()
+                if failed:
+                    self._set_progress(
+                        "error",
+                        f"converting {target} finished with "
+                        f"{len(failed)} failure(s)",
+                    )
+                    self._set_status("error", f"{len(failed)} picture(s) failed to convert")
+                else:
+                    self._set_progress(
+                        "done",
+                        f"converted {len(converted)} picture(s) from {target} "
+                        f"to FrameReady ({len(skipped)} skipped, already there)",
+                        done=len(photos), total=len(photos),
+                    )
+                    self._set_status("idle")
+                return result
+            except (FrameSetsError, HomeAssistantError) as err:
+                self._set_progress("error", f"converting {target} failed: {err}")
+                self._set_status("error", str(err))
+                raise HomeAssistantError(str(err)) from err
+            finally:
+                self.busy = False
+                self._notify()
+
+    @staticmethod
+    def _list_set_images(folder: Path) -> list[Path]:
+        from .sets import IMAGE_EXTENSIONS
+
+        if not folder.is_dir():
+            raise FrameSetsError(f"Photo set folder does not exist: {folder}")
+        return [
+            entry
+            for entry in sorted(folder.iterdir(), key=lambda p: p.name.casefold())
+            if entry.is_file()
+            and not entry.name.startswith(".")
+            and entry.suffix.lower() in IMAGE_EXTENSIONS
+        ]
 
     # -- save mattes ------------------------------------------------------------
     async def async_save_mattes(self, set_name: str | None = None) -> dict[str, Any]:

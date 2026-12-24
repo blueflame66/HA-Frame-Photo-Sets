@@ -156,6 +156,8 @@ unit: "%"
 | `sensor.…_loaded_photo_set` | Loaded set, status, and last result in attributes |
 | `select.…_default_matte_type` | Default matte type for uploads with no frame.json matte |
 | `select.…_default_matte_colour` | Default matte colour for uploads with no frame.json matte |
+| `text.…_frame_ready_directory` | Frame Ready Directory for converted pictures (default `/media/Frame/FrameReady`, excluded from the set scan) |
+| `button.…_convert_set` | Convert the selected set to 3840×2160 in the Frame Ready Directory, skipping names already there |
 | `sensor.…_load_progress` | Load/save progress in percent, with phase, message, and step counts in attributes |
 
 Services: `frame_photo_sets.load_set` (`set`, `dry_run`),

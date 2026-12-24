@@ -11,6 +11,7 @@ CONF_THROTTLE = "throttle"
 CONF_ADOPT_EXISTING = "adopt_existing"
 
 DEFAULT_ROOT_FOLDER = "/media/Frame"
+DEFAULT_FRAME_READY_DIR = "/media/Frame/FrameReady"
 DEFAULT_MATTE_ID = "modernthin_polar"
 DEFAULT_SLIDESHOW_DURATION = "3min"
 DEFAULT_THROTTLE = 2.0

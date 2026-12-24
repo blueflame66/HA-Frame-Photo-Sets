@@ -13,11 +13,12 @@ from .const import DOMAIN
 from .manager import FrameSetsManager
 from .sets import FrameSetsError
 
-PLATFORMS = [Platform.SELECT, Platform.BUTTON, Platform.SENSOR]
+PLATFORMS = [Platform.SELECT, Platform.BUTTON, Platform.SENSOR, Platform.TEXT]
 
 SERVICE_LOAD_SET = "load_set"
 SERVICE_SAVE_MATTES = "save_mattes"
 SERVICE_REFRESH = "refresh"
+SERVICE_CONVERT_SET = "convert_set"
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
@@ -37,7 +38,12 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         await manager.async_unload()
         hass.data[DOMAIN].pop(entry.entry_id)
         if not hass.data[DOMAIN]:
-            for service in (SERVICE_LOAD_SET, SERVICE_SAVE_MATTES, SERVICE_REFRESH):
+            for service in (
+                    SERVICE_LOAD_SET,
+                    SERVICE_SAVE_MATTES,
+                    SERVICE_REFRESH,
+                    SERVICE_CONVERT_SET,
+                ):
                 hass.services.async_remove(DOMAIN, service)
     return unloaded
 
@@ -71,6 +77,12 @@ def _async_register_services(hass: HomeAssistant) -> None:
         except FrameSetsError as err:
             raise HomeAssistantError(str(err)) from err
 
+    async def _convert_set(call: ServiceCall) -> dict:
+        try:
+            return await _manager(hass).async_convert_set(call.data.get("set"))
+        except FrameSetsError as err:
+            raise HomeAssistantError(str(err)) from err
+
     async def _refresh(call: ServiceCall) -> dict:
         sets = await _manager(hass).async_refresh()
         return {"sets": sets}
@@ -91,6 +103,13 @@ def _async_register_services(hass: HomeAssistant) -> None:
         DOMAIN,
         SERVICE_SAVE_MATTES,
         _save_mattes,
+        schema=vol.Schema({vol.Optional("set"): cv.string}),
+        supports_response=SupportsResponse.OPTIONAL,
+    )
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_CONVERT_SET,
+        _convert_set,
         schema=vol.Schema({vol.Optional("set"): cv.string}),
         supports_response=SupportsResponse.OPTIONAL,
     )

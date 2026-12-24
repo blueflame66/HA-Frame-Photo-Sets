@@ -75,17 +75,32 @@ def validate_set_name(name: Any) -> str:
 IGNORED_SET_NAMES = {"@eadir", "#recycle", "@tmp", "lost+found"}
 
 
-def discover_sets(root: str | Path) -> list[str]:
-    """Return sorted names of set subdirectories under ``root``."""
+def discover_sets(
+    root: str | Path, exclude: str | Path | None = None
+) -> list[str]:
+    """Return sorted names of set subdirectories under ``root``.
+
+    ``exclude`` (the FrameReady directory) is left out when it is a direct
+    subdirectory of ``root``, so converted output never appears as a set.
+    """
     root_path = Path(root)
     if not root_path.is_dir():
         return []
+    excluded: set[str] = set()
+    if exclude:
+        try:
+            relative = Path(exclude).resolve().relative_to(root_path.resolve())
+        except ValueError:
+            relative = None
+        if relative is not None and len(relative.parts) == 1:
+            excluded.add(relative.parts[0].casefold())
     names = [
         entry.name
         for entry in root_path.iterdir()
         if entry.is_dir()
         and not entry.name.startswith(".")
         and entry.name.casefold() not in IGNORED_SET_NAMES
+        and entry.name.casefold() not in excluded
     ]
     return sorted(names, key=str.casefold)
 

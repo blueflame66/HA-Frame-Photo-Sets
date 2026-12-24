@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.4.0
+
+- Frame Ready Directory text control on the device (default
+  /media/Frame/FrameReady), excluded from the photo-set scan so it never
+  appears as a set on Refresh.
+- Convert photo set to FrameReady button (and convert_set service):
+  converts every picture in the selected set to exactly 3840x2160 —
+  landscape cropped around the subject, portrait kept whole on a blurred
+  fill — into the Frame Ready Directory. Pictures whose output name
+  already exists there are skipped and logged as a warning. Progress
+  shows on the Load progress sensor.
+
 ## 0.3.0
 
 - Default matte type and Default matte colour selects on the device.

@@ -13,6 +13,7 @@ sys.path.insert(
     str(Path(__file__).resolve().parents[1] / "custom_components" / "frame_photo_sets"),
 )
 
+import convert
 import sets
 
 
@@ -222,3 +223,32 @@ def test_unwrap_service_response() -> None:
         "artwork": []
     }
     assert sets.unwrap_service_response(None, "media_player.frame") == {}
+
+
+def test_discover_sets_excludes_frame_ready(tmp_path: Path) -> None:
+    for name in ("Christmas", "Glenns Test", "FrameReady", "@eaDir"):
+        (tmp_path / name).mkdir()
+    assert sets.discover_sets(tmp_path) == [
+        "Christmas", "FrameReady", "Glenns Test",
+    ]
+    assert sets.discover_sets(tmp_path, tmp_path / "FrameReady") == [
+        "Christmas", "Glenns Test",
+    ]
+    # Exclusion outside the root changes nothing.
+    assert "FrameReady" in sets.discover_sets(tmp_path, "/media/Elsewhere")
+
+
+def test_convert_image_landscape_and_portrait(tmp_path: Path) -> None:
+    from PIL import Image
+
+    land = tmp_path / "land.jpg"
+    Image.new("RGB", (4032, 3024), (200, 100, 50)).save(land)
+    out = tmp_path / "out" / "land.jpg"
+    assert convert.convert_image(land, out) == "crop"
+    assert Image.open(out).size == (3840, 2160)
+
+    port = tmp_path / "port.jpg"
+    Image.new("RGB", (3024, 4032), (50, 100, 200)).save(port)
+    out2 = tmp_path / "out" / "port.jpg"
+    assert convert.convert_image(port, out2) == "fill"
+    assert Image.open(out2).size == (3840, 2160)
