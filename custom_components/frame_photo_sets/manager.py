@@ -29,6 +29,8 @@ from .const import (
     DEFAULT_SLIDESHOW_DURATION,
     DEFAULT_THROTTLE,
     DOMAIN,
+    MATTE_COLOURS,
+    MATTE_TYPES,
     MY_PHOTOS_CATEGORY,
     SAMSUNG_DOMAIN,
 )
@@ -37,6 +39,7 @@ from .sets import (
     apply_tv_mattes,
     dhash_file,
     discover_sets,
+    join_matte_id,
     load_manifest,
     match_thumbnails,
     plan_load,
@@ -44,6 +47,7 @@ from .sets import (
     record_plan_results,
     save_manifest,
     scan_set,
+    split_matte_id,
     unwrap_service_response,
     validate_matte,
     validate_set_name,
@@ -78,6 +82,9 @@ class FrameSetsManager:
         self.progress_total = 0
         self.progress_phase = "idle"
         self.progress_message = "idle"
+        # Device-select overrides for the default matte; None = use config.
+        self._default_matte_type: str | None = None
+        self._default_matte_colour: str | None = None
 
     # -- configuration -----------------------------------------------------
     @property
@@ -93,8 +100,41 @@ class FrameSetsManager:
         return self._config.get(CONF_ROOT_FOLDER, DEFAULT_ROOT_FOLDER)
 
     @property
+    def _configured_default_matte(self) -> tuple[str, str]:
+        return split_matte_id(
+            self._config.get(CONF_DEFAULT_MATTE, DEFAULT_MATTE_ID)
+        )
+
+    @property
+    def default_matte_type(self) -> str:
+        return self._default_matte_type or self._configured_default_matte[0]
+
+    @property
+    def default_matte_colour(self) -> str:
+        return self._default_matte_colour or self._configured_default_matte[1]
+
+    @property
     def default_matte_id(self) -> str:
-        return self._config.get(CONF_DEFAULT_MATTE, DEFAULT_MATTE_ID)
+        """Matte for uploaded photos with no frame.json entry of their own.
+
+        A photo's own frame.json matte always wins; then the set's
+        frame.json default; this device default is the final fallback.
+        """
+        return join_matte_id(self.default_matte_type, self.default_matte_colour)
+
+    async def async_set_default_matte_type(self, matte_type: str) -> None:
+        if matte_type not in MATTE_TYPES:
+            raise HomeAssistantError(f"Unknown matte type: {matte_type}")
+        self._default_matte_type = matte_type
+        await self._async_persist()
+        self._notify()
+
+    async def async_set_default_matte_colour(self, colour: str) -> None:
+        if colour not in MATTE_COLOURS:
+            raise HomeAssistantError(f"Unknown matte colour: {colour}")
+        self._default_matte_colour = colour
+        await self._async_persist()
+        self._notify()
 
     # -- lifecycle ----------------------------------------------------------
     async def async_setup(self) -> None:
@@ -102,6 +142,10 @@ class FrameSetsManager:
         self.selected_set = stored.get("selected_set")
         self.loaded_set = stored.get("loaded_set")
         self.last_result = stored.get("last_result")
+        if stored.get("default_matte_type") in MATTE_TYPES:
+            self._default_matte_type = stored["default_matte_type"]
+        if stored.get("default_matte_colour") in MATTE_COLOURS:
+            self._default_matte_colour = stored["default_matte_colour"]
         await self.async_refresh()
         self._unsub_refresh = async_track_time_interval(
             self.hass, self._async_periodic_refresh, _REFRESH_INTERVAL
@@ -122,6 +166,8 @@ class FrameSetsManager:
                 "selected_set": self.selected_set,
                 "loaded_set": self.loaded_set,
                 "last_result": self.last_result,
+                "default_matte_type": self._default_matte_type,
+                "default_matte_colour": self._default_matte_colour,
             }
         )
 

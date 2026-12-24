@@ -196,6 +196,15 @@ def test_invalid_matte_rejected() -> None:
     assert sets.validate_matte("none", "test") == "none"
 
 
+def test_split_and_join_matte_id() -> None:
+    assert sets.split_matte_id("modernthin_polar") == ("modernthin", "polar")
+    assert sets.split_matte_id("shadowbox_burgandy") == ("shadowbox", "burgandy")
+    assert sets.split_matte_id("none") == ("none", "polar")
+    assert sets.split_matte_id(None) == ("modernthin", "polar")
+    assert sets.join_matte_id("modern", "sand") == "modern_sand"
+    assert sets.join_matte_id("none", "sand") == "none"
+
+
 def test_progress_percent() -> None:
     assert sets.progress_percent(0, 0) == 0
     assert sets.progress_percent(0, 10) == 0

@@ -1,4 +1,4 @@
-"""Photo set selector: one option per subdirectory of the root folder."""
+"""Selectors: photo set, plus default matte type and colour for uploads."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .const import DOMAIN
+from .const import DOMAIN, MATTE_COLOURS, MATTE_TYPES
 from .entity import FrameSetsEntity
 from .manager import FrameSetsManager
 
@@ -16,7 +16,13 @@ async def async_setup_entry(
     hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback
 ) -> None:
     manager: FrameSetsManager = hass.data[DOMAIN][entry.entry_id]
-    async_add_entities([FramePhotoSetSelect(manager, entry)])
+    async_add_entities(
+        [
+            FramePhotoSetSelect(manager, entry),
+            FrameDefaultMatteTypeSelect(manager, entry),
+            FrameDefaultMatteColourSelect(manager, entry),
+        ]
+    )
 
 
 class FramePhotoSetSelect(FrameSetsEntity, SelectEntity):
@@ -38,3 +44,42 @@ class FramePhotoSetSelect(FrameSetsEntity, SelectEntity):
 
     async def async_select_option(self, option: str) -> None:
         await self._manager.async_select_set(option)
+
+
+class FrameDefaultMatteTypeSelect(FrameSetsEntity, SelectEntity):
+    """Default matte type for uploaded photos with no frame.json matte.
+
+    A photo's own frame.json matte always wins over this default.
+    """
+
+    _attr_icon = "mdi:frame"
+    _attr_options = MATTE_TYPES
+
+    def __init__(self, manager: FrameSetsManager, entry: ConfigEntry) -> None:
+        super().__init__(manager, entry, "default_matte_type", "Default matte type")
+
+    @property
+    def current_option(self) -> str:
+        return self._manager.default_matte_type
+
+    async def async_select_option(self, option: str) -> None:
+        await self._manager.async_set_default_matte_type(option)
+
+
+class FrameDefaultMatteColourSelect(FrameSetsEntity, SelectEntity):
+    """Default matte colour for uploaded photos with no frame.json matte."""
+
+    _attr_icon = "mdi:palette"
+    _attr_options = MATTE_COLOURS
+
+    def __init__(self, manager: FrameSetsManager, entry: ConfigEntry) -> None:
+        super().__init__(
+            manager, entry, "default_matte_colour", "Default matte colour"
+        )
+
+    @property
+    def current_option(self) -> str:
+        return self._manager.default_matte_colour
+
+    async def async_select_option(self, option: str) -> None:
+        await self._manager.async_set_default_matte_colour(option)

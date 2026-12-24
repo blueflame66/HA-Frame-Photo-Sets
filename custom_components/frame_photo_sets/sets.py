@@ -42,6 +42,24 @@ def validate_matte(matte_id: Any, where: str) -> str | None:
     return value
 
 
+def split_matte_id(matte_id: Any) -> tuple[str, str]:
+    """Split 'modernthin_polar' into (type, colour); 'none' keeps a colour."""
+    value = normalize_matte(matte_id) or "modernthin_polar"
+    if value == "none":
+        return "none", "polar"
+    if "_" in value:
+        matte_type, colour = value.split("_", 1)
+        return matte_type, colour
+    return value, "polar"
+
+
+def join_matte_id(matte_type: str, colour: str) -> str:
+    """Combine a matte type and colour into a matte_id."""
+    if matte_type == "none":
+        return "none"
+    return f"{matte_type}_{colour}"
+
+
 def validate_set_name(name: Any) -> str:
     """A set name is exactly one directory name under the root folder."""
     value = str(name or "").strip()

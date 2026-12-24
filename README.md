@@ -154,6 +154,8 @@ unit: "%"
 | `button.…_save_mattes_to_folder` | Save the TV's current mattes into the loaded set |
 | `button.…_refresh_photo_sets` | Rescan the root folder now |
 | `sensor.…_loaded_photo_set` | Loaded set, status, and last result in attributes |
+| `select.…_default_matte_type` | Default matte type for uploads with no frame.json matte |
+| `select.…_default_matte_colour` | Default matte colour for uploads with no frame.json matte |
 | `sensor.…_load_progress` | Load/save progress in percent, with phase, message, and step counts in attributes |
 
 Services: `frame_photo_sets.load_set` (`set`, `dry_run`),

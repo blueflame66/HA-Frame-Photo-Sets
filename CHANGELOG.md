@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.0
+
+- Default matte type and Default matte colour selects on the device.
+  Uploaded photos use their own frame.json matte first, then the set's
+  frame.json default, then this device default (initially modernthin /
+  polar). Choices persist across restarts.
+
 ## 0.2.0
 
 - Load progress sensor (`Load progress`, percent) with phase, message,
