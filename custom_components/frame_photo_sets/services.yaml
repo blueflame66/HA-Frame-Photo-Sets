@@ -50,3 +50,10 @@ convert_set:
       example: "Christmas 2026"
       selector:
         text:
+
+remove_all_photos:
+  name: Remove all photos from Frame
+  description: >-
+    Delete every My Photos picture from the Frame. Art Store content is
+    never touched, and set folders with their frame.json mattes are left
+    alone, so a set can be loaded again afterwards.

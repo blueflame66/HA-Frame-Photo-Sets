@@ -23,6 +23,7 @@ async def async_setup_entry(
             SaveMattesButton(manager, entry),
             RefreshSetsButton(manager, entry),
             ConvertSetButton(manager, entry),
+            RemoveAllPhotosButton(manager, entry),
         ]
     )
 
@@ -77,5 +78,24 @@ class ConvertSetButton(FrameSetsEntity, ButtonEntity):
         if not result.get("success"):
             raise HomeAssistantError(
                 f"Converting {result.get('set')} had failures; "
+                "see the Frame Photo Sets status sensor"
+            )
+
+
+class RemoveAllPhotosButton(FrameSetsEntity, ButtonEntity):
+    """Delete every My Photos picture from the Frame (Art Store untouched)."""
+
+    _attr_icon = "mdi:image-remove"
+
+    def __init__(self, manager: FrameSetsManager, entry: ConfigEntry) -> None:
+        super().__init__(
+            manager, entry, "remove_all_photos", "Remove all photos from Frame"
+        )
+
+    async def async_press(self) -> None:
+        result = await self._manager.async_remove_all_photos()
+        if not result.get("success"):
+            raise HomeAssistantError(
+                "Some photos could not be removed; "
                 "see the Frame Photo Sets status sensor"
             )

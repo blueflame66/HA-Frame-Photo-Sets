@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.0
+
+- Remove all photos from Frame button (and remove_all_photos service):
+  deletes every My Photos picture from the Frame, verifies the Frame is
+  empty, and clears the loaded set. Art Store content and the set
+  folders/manifests are untouched, so a set loads again afterwards with
+  its saved mattes. Progress shows on the Load progress sensor.
+
 ## 0.4.0
 
 - Frame Ready Directory text control on the device (default

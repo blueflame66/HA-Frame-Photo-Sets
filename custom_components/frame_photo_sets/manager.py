@@ -537,6 +537,94 @@ class FrameSetsManager:
             self.busy = False
             self._notify()
 
+
+    # -- remove everything ------------------------------------------------------
+    async def async_remove_all_photos(self) -> dict[str, Any]:
+        """Delete every My Photos picture from the Frame.
+
+        Art Store content is never touched.  Set folders and their
+        frame.json manifests are left alone, so loading a set afterwards
+        re-uploads its photos with their saved mattes.
+        """
+        async with self._lock:
+            self.busy = True
+            self._set_progress(
+                "deleting", "removing all photos from the Frame", done=0, total=0
+            )
+            try:
+                artwork = await self._async_tv_artwork()
+                content_ids = [
+                    str(item["content_id"])
+                    for item in artwork
+                    if item.get("content_id")
+                ]
+                removed: list[str] = []
+                failed: list[dict[str, str]] = []
+                self._set_progress(
+                    "deleting",
+                    f"removing {len(content_ids)} photo(s) from the Frame",
+                    done=0, total=len(content_ids) + 1,
+                )
+                for index, content_id in enumerate(content_ids):
+                    self._set_progress(
+                        "deleting",
+                        f"deleting {content_id} from the Frame "
+                        f"({index + 1}/{len(content_ids)})",
+                    )
+                    try:
+                        await self._async_tv_call(
+                            "art_delete", {"content_id": content_id}
+                        )
+                        removed.append(content_id)
+                    except (FrameSetsError, HomeAssistantError) as err:
+                        failed.append(
+                            {"filename": content_id, "error": str(err)}
+                        )
+                    self._advance_progress(
+                        "deleting",
+                        f"removed {index + 1}/{len(content_ids)}",
+                    )
+                remaining = [
+                    str(item["content_id"])
+                    for item in await self._async_tv_artwork()
+                    if item.get("content_id")
+                ]
+                self._advance_progress("verifying", "verified the Frame")
+                result = {
+                    "success": not failed and not remaining,
+                    "removed": removed,
+                    "failed": failed,
+                    "remaining": remaining,
+                    "finished_at": dt_util.now().isoformat(),
+                }
+                self.last_result = result
+                if not remaining:
+                    self.loaded_set = None
+                await self._async_persist()
+                if result["success"]:
+                    self._set_progress(
+                        "done",
+                        f"removed all {len(removed)} photo(s) from the Frame",
+                        done=len(content_ids) + 1, total=len(content_ids) + 1,
+                    )
+                    self._set_status("idle")
+                else:
+                    self._set_progress(
+                        "error",
+                        f"{len(remaining)} photo(s) still on the Frame",
+                    )
+                    self._set_status(
+                        "error", f"{len(remaining)} photo(s) could not be removed"
+                    )
+                return result
+            except (FrameSetsError, HomeAssistantError) as err:
+                self._set_progress("error", f"removing photos failed: {err}")
+                self._set_status("error", str(err))
+                raise HomeAssistantError(str(err)) from err
+            finally:
+                self.busy = False
+                self._notify()
+
     # -- load a set ---------------------------------------------------------------
     async def async_load_set(
         self, set_name: str | None = None, *, dry_run: bool = False
