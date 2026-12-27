@@ -25,8 +25,16 @@ DEFAULT_AI_INSTRUCTIONS = (
 
 
 def is_valid_photo_name(filename: str) -> bool:
-    """True when the name (without extension) follows the convention."""
-    return bool(VALID_NAME.match(Path(filename).stem.strip()))
+    """True when the name follows the convention.
+
+    Only a known image extension is stripped: Path.stem would also chop
+    names like "Art - C.M. Russell - ..." at the artist's initials.
+    """
+    stem = re.sub(
+        r"\.(jpg|jpeg|png|heic|heif|webp)$", "", filename.strip(),
+        flags=re.IGNORECASE,
+    )
+    return bool(VALID_NAME.match(stem.strip()))
 
 
 def sanitize_stem(raw: str) -> str:

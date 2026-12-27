@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.1
+
+- Fix AI names being prefixed with "Photo - " when the artist has
+  initials (e.g. C.M. Russell): the validity check stripped everything
+  after the last dot as if it were a file extension.
+
 ## 0.6.0
 
 - Convert photo set to FrameReady becomes Clean Photos in Photoset

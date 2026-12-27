@@ -261,6 +261,13 @@ def test_valid_photo_names() -> None:
     assert not clean.is_valid_photo_name("IMG_2303.jpeg")
     assert not clean.is_valid_photo_name("Art - Only Artist.jpg")
     assert not clean.is_valid_photo_name("winter art (3).jpeg")
+    # Artist initials must not be mistaken for a file extension.
+    assert clean.is_valid_photo_name(
+        "Art - C.M. Russell - In the Enemy's Country"
+    )
+    assert clean.is_valid_photo_name(
+        "Art - C.M. Russell - In the Enemy's Country.jpeg"
+    )
 
 
 def test_sanitize_stem() -> None:
