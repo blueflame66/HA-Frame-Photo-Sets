@@ -36,10 +36,11 @@ refresh:
   name: Refresh photo sets
   description: >-
     Rescan the root folder for set subdirectories, then reconcile every
-    set's frame.json: a new file (no entry in its own set's frame.json)
-    inherits the entry for the same file contents from another set's
-    frame.json when one exists, and entries for files no longer in their
-    folder are then removed.
+    set's frame.json: a new file (no entry under its filename in its own
+    set's frame.json) inherits the entry under that filename from
+    another set's frame.json when one exists, and entries for files no
+    longer in their folder are then removed. Filename matching only
+    here; photo identity elsewhere remains the contents hash.
 
 clean_set:
   name: Clean Photos in Photoset

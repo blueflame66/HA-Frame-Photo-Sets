@@ -396,13 +396,15 @@ def test_sync_copies_entry_for_moved_file_then_prunes_old_set(
     assert sets.load_manifest(tmp_path / "Old")["photos"] == {}
 
 
-def test_sync_recognises_renamed_copy_and_ignores_same_name(
+def test_sync_matches_filename_only_not_contents(
         tmp_path: Path) -> None:
     entry = _entry_for(b"same contents", matte_id="modernthin_navy")
     _write_set(tmp_path, "Source", {"original.jpg": b"same contents"},
                {"original.jpg": entry})
-    # Renamed copy of the same file, plus a different picture that merely
-    # shares the source filename: only the renamed copy inherits.
+    # A renamed copy of the same contents inherits nothing (filename
+    # matching only here); a different picture under the same filename
+    # inherits the entry verbatim, recorded hash and all, so the next
+    # load sees the contents changed and re-uploads it.
     _write_set(tmp_path, "Target",
                {"renamed.jpg": b"same contents",
                 "original.jpg": b"different picture"},
@@ -410,27 +412,27 @@ def test_sync_recognises_renamed_copy_and_ignores_same_name(
 
     result = sets.sync_manifests(tmp_path)
 
-    assert [c["filename"] for c in result["copied"]] == ["renamed.jpg"]
+    assert [c["filename"] for c in result["copied"]] == ["original.jpg"]
     photos = sets.load_manifest(tmp_path / "Target")["photos"]
-    assert photos == {"renamed.jpg": entry}
+    assert photos == {"original.jpg": entry}
     # The source set is untouched: its file is still there.
     assert sets.load_manifest(tmp_path / "Source")["photos"] == {
         "original.jpg": entry
     }
 
 
-def test_sync_prefers_same_filename_source(tmp_path: Path) -> None:
-    _write_set(tmp_path, "Aaa", {"other.jpg": b"pic"},
-               {"other.jpg": _entry_for(b"pic", matte_id="modernthin_navy")})
-    _write_set(tmp_path, "Zzz", {"a.jpg": b"pic"},
-               {"a.jpg": _entry_for(b"pic", matte_id="shadowbox_sage")})
+def test_sync_first_sorted_source_set_wins(tmp_path: Path) -> None:
+    _write_set(tmp_path, "Aaa", {"a.jpg": b"pic"},
+               {"a.jpg": _entry_for(b"pic", matte_id="modernthin_navy")})
+    _write_set(tmp_path, "Zzz", {"a.jpg": b"other"},
+               {"a.jpg": _entry_for(b"other", matte_id="shadowbox_sage")})
     _write_set(tmp_path, "New", {"a.jpg": b"pic"}, {})
 
     result = sets.sync_manifests(tmp_path)
 
-    assert result["copied"][0]["from_set"] == "Zzz"
+    assert result["copied"][0]["from_set"] == "Aaa"
     entry = sets.load_manifest(tmp_path / "New")["photos"]["a.jpg"]
-    assert entry["matte_id"] == "shadowbox_sage"
+    assert entry["matte_id"] == "modernthin_navy"
 
 
 def test_sync_leaves_unchanged_manifests_alone(tmp_path: Path) -> None:

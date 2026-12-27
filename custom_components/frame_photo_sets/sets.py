@@ -198,22 +198,26 @@ def sync_manifests(
 
     Two passes over all sets, in this order:
 
-    1. Copy in: a file with no entry in its own set's frame.json is
-       looked up in every other set's frame.json.  "That file" means the
-       same contents (sha256), as everywhere else in this integration, so
-       a renamed copy is recognised and a same-named but different
-       picture inherits nothing.  A match's entry (matte, content id,
-       hash, size) is copied verbatim under the new file's name.  When
-       several sets hold the file, an entry under the same filename wins,
-       then the first set in sorted order.
+    Both passes match on filename only.  (Everywhere else in this
+    integration a photo's identity is its contents hash; that is
+    unchanged.)
+
+    1. Copy in: a file with no entry under its filename in its own
+       set's frame.json is looked up by filename in every other set's
+       frame.json.  A match's entry (matte, content id, hash, size) is
+       copied verbatim, even if the file's contents have changed since
+       that entry was recorded -- the recorded hash then differs from
+       the file's, so the next load re-uploads it and deletes the old
+       TV copy, keeping the matte.  When several other sets hold an
+       entry under that filename, the first set in sorted order wins.
     2. Prune: entries naming files that are no longer in their set
        folder are removed.
 
     Copying before pruning means moving a file between sets carries its
     entry to the new set before the old set's entry is pruned.  Only
     manifests that changed are rewritten.  A set whose frame.json cannot
-    be read is reported in ``failed`` and left untouched, as is any file
-    that cannot be hashed; the other sets still sync.
+    be read is reported in ``failed`` and left untouched; the other
+    sets still sync.
     """
     root_path = Path(root)
     names = discover_sets(root_path) if set_names is None else list(set_names)
@@ -231,19 +235,19 @@ def sync_manifests(
         except FrameSetsError as err:
             failed.append({"set": name, "error": str(err)})
 
-    # Snapshot of every readable entry, by content hash, taken before any
+    # Snapshot of every readable entry, by filename, taken before any
     # copying or pruning so a source entry is still there to copy from
-    # even when its own file has been moved away.
-    by_sha: dict[str, list[dict[str, Any]]] = {}
+    # even when its own file has been moved away.  Sets are visited in
+    # sorted order, so each filename's list is in that order too.
+    by_filename: dict[str, list[dict[str, Any]]] = {}
     for name in names:
         manifest = manifests.get(name)
         if manifest is None:
             continue
         for filename, entry in manifest.get("photos", {}).items():
-            if entry.get("sha256"):
-                by_sha.setdefault(str(entry["sha256"]), []).append(
-                    {"set": name, "filename": filename, "entry": entry}
-                )
+            by_filename.setdefault(filename, []).append(
+                {"set": name, "filename": filename, "entry": entry}
+            )
 
     changed: set[str] = set()
 
@@ -256,27 +260,13 @@ def sync_manifests(
         for filename in image_names[name]:
             if filename in entries:
                 continue
-            try:
-                digest = sha256_file(root_path / name / filename)
-            except OSError as err:
-                failed.append(
-                    {"set": name, "filename": filename, "error": str(err)}
-                )
-                continue
             candidates = [
                 candidate
-                for candidate in by_sha.get(digest, [])
+                for candidate in by_filename.get(filename, [])
                 if candidate["set"] != name
             ]
             if not candidates:
                 continue
-            candidates.sort(
-                key=lambda c: (
-                    c["filename"] != filename,
-                    names.index(c["set"]),
-                    c["filename"].casefold(),
-                )
-            )
             source = candidates[0]
             entries[filename] = copy.deepcopy(source["entry"])
             changed.add(name)

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.5
+
+- Refresh photo sets frame.json reconciliation matches on filename
+  only, both when copying an entry in for a new file and when pruning
+  orphaned entries. Photo identity everywhere else in the integration
+  remains the contents hash, unchanged.
+
 ## 0.6.4
 
 - Refresh photo sets button (and the refresh service) now reconciles

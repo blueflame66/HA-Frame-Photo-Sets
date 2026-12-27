@@ -293,10 +293,12 @@ class FrameSetsManager:
     async def async_refresh_and_sync(self) -> dict[str, Any]:
         """Refresh the set list, then reconcile every frame.json.
 
-        New files (no entry in their own set's frame.json) inherit the
-        entry for the same file contents from another set's frame.json
-        when one exists; entries for files no longer in their folder are
-        then pruned.  See sets.sync_manifests for the exact rules.
+        New files (no entry under their filename in their own set's
+        frame.json) inherit the entry under that filename from another
+        set's frame.json when one exists; entries for files no longer
+        in their folder are then pruned.  Filename matching only here;
+        photo identity elsewhere remains the contents hash.  See
+        sets.sync_manifests for the exact rules.
         """
         async with self._lock:
             self.busy = True

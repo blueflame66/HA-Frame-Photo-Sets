@@ -82,12 +82,15 @@ The **Refresh photo sets** button (and the `frame_photo_sets.refresh`
 service) rescans the root folder, then reconciles every set's
 `frame.json` with the files on disk:
 
-1. **Copy in** — a file with no entry in its own set's `frame.json` is
-   looked up in every other set's `frame.json`. The same file means the
-   same contents (file hash), so a renamed copy is recognised and a
-   same-named but different picture inherits nothing. A match's entry —
-   matte, TV content id, hash, size — is copied into this set's
-   `frame.json` under the new file's name.
+1. **Copy in** — a file with no entry under its filename in its own
+   set's `frame.json` is looked up by filename in every other set's
+   `frame.json`. A match's entry — matte, TV content id, hash, size —
+   is copied into this set's `frame.json`. Matching here is by
+   filename only; everywhere else (recognising a photo already on the
+   Frame, sharing between sets on load) identity remains the file
+   contents hash, so if the file was edited since that entry was
+   recorded, the next load re-uploads it, deletes the old TV copy, and
+   keeps the matte.
 2. **Prune** — entries naming files that are no longer in their folder
    are removed from that folder's `frame.json`.
 
