@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.3
+
+- Fix an edited photo staying on its old version after Save mattes (or
+  the automatic save when switching sets).
+- Fix thumbnail adoption matching an edited or converted photo to its old
+  copy on the TV. Only TV photos that no frame.json records are adopted.
+
 ## 0.6.2
 
 - Brand icon (Frame TV with sunset and palm tree) in

@@ -300,6 +300,16 @@ def plan_load(
     manifest_default = normalize_matte(manifest.get("default_matte_id"))
     fallback_default = validate_matte(default_matte_id, "configuration")
 
+    # Thumbnail adoption is only for photos no manifest knows about.  An id
+    # already recorded belongs to the file hash it was recorded with, so it
+    # must never be adopted for different content (e.g. an edited photo).
+    tracked = {
+        str(entry["content_id"])
+        for source in (manifest, *other_manifests.values())
+        for entry in source.get("photos", {}).values()
+        if entry.get("content_id")
+    }
+
     claimed: set[str] = set()
     planned: list[dict[str, Any]] = []
 
@@ -312,7 +322,11 @@ def plan_load(
             candidates.append((str(own_entry["content_id"]), "manifest"))
         for cross in cross_by_sha.get(photo["sha256"], []):
             candidates.append((str(cross["entry"]["content_id"]), "other_set"))
-        if filename in thumbnail_matches:
+        if (
+            filename in thumbnail_matches
+            and thumbnail_matches[filename] not in tracked
+            and not own_entry.get("no_adopt")
+        ):
             candidates.append((thumbnail_matches[filename], "thumbnail"))
 
         content_id: str | None = None
@@ -418,14 +432,36 @@ def record_plan_results(
     entries = manifest.setdefault("photos", {})
     for item in planned:
         entry = entries.setdefault(item["filename"], {})
-        entry["sha256"] = item["sha256"]
-        entry["size"] = item["size"]
         content_id = content_ids.get(item["filename"]) or item.get("content_id")
         if content_id:
             entry["content_id"] = content_id
+            entry.pop("no_adopt", None)
+        # A changed file that has not been uploaded keeps the old hash with
+        # the old content_id, so the next load still sees that it changed.
+        if content_id or not entry.get("content_id"):
+            entry["sha256"] = item["sha256"]
+            entry["size"] = item["size"]
         if item.get("desired_matte_id"):
             entry["matte_id"] = item["desired_matte_id"]
     return manifest
+
+
+def carry_entry(
+    manifest: dict[str, Any], old_name: str, new_name: str, *, converted: bool
+) -> None:
+    """Move a manifest entry after Clean renames or converts a photo.
+
+    A converted file keeps the old hash and content_id, so the next load
+    uploads the new version and Save mattes can still read the old copy's
+    matte.  It is also barred from thumbnail adoption, which would match
+    the pre-conversion picture on the TV.
+    """
+    entries = manifest.setdefault("photos", {})
+    entry = entries.pop(old_name, None)
+    if converted:
+        entry = {**(entry or {}), "no_adopt": True}
+    if entry is not None:
+        entries[new_name] = entry
 
 
 def progress_percent(done: int, total: int) -> int:

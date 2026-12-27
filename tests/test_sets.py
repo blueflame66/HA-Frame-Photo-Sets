@@ -292,3 +292,54 @@ def test_clean_apply_and_backup(tmp_path: Path) -> None:
     Image.new("RGB", (3840, 2160), (1, 2, 3)).save(other)
     moved = clean.apply_clean(other, "Photo - Test.jpg", convert=False)
     assert moved.name == "Photo - Test (2).jpg"
+
+
+def _photo(name, sha):
+    return {"filename": name, "path": name, "size": 1, "sha256": sha}
+
+
+def _manifest():
+    return {"photos": {"a.jpg": {
+        "sha256": "old", "size": 1, "content_id": "MY_F1", "matte_id": "none"}}}
+
+
+TV = [{"content_id": "MY_F1", "matte_id": "modern_polar"}]
+
+
+def test_save_mattes_does_not_hide_an_edit():
+    manifest = _manifest()
+    photos = [_photo("a.jpg", "new")]
+    plan = sets.plan_load(photos=photos, manifest=manifest, tv_artwork=TV)
+    sets.record_plan_results(manifest, plan["photos"], {})
+    sets.apply_tv_mattes(manifest, TV)
+    assert manifest["photos"]["a.jpg"]["matte_id"] == "modern_polar"
+    plan = sets.plan_load(photos=photos, manifest=manifest, tv_artwork=TV)
+    assert plan["upload"] == ["a.jpg"]
+    assert plan["delete"] == ["MY_F1"]
+
+
+def test_edited_photo_is_not_adopted_back():
+    plan = sets.plan_load(
+        photos=[_photo("a.jpg", "new")], manifest=_manifest(), tv_artwork=TV,
+        thumbnail_matches={"a.jpg": "MY_F1"})
+    assert plan["upload"] == ["a.jpg"]
+
+
+@pytest.mark.parametrize("start", [_manifest(), {"photos": {}}])
+def test_converted_photo_uploads_then_clears_flag(start):
+    sets.carry_entry(start, "a.jpg", "b.jpg", converted=True)
+    photos = [_photo("b.jpg", "new")]
+    plan = sets.plan_load(
+        photos=photos, manifest=start, tv_artwork=TV,
+        thumbnail_matches={"b.jpg": "MY_F1"})
+    assert plan["upload"] == ["b.jpg"]
+    sets.record_plan_results(start, plan["photos"], {"b.jpg": "MY_F2"})
+    entry = start["photos"]["b.jpg"]
+    assert entry["sha256"] == "new" and "no_adopt" not in entry
+
+
+def test_untracked_tv_photo_is_still_adopted():
+    plan = sets.plan_load(
+        photos=[_photo("a.jpg", "new")], manifest={"photos": {}}, tv_artwork=TV,
+        thumbnail_matches={"a.jpg": "MY_F1"})
+    assert plan["adopted"] == ["a.jpg"]

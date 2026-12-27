@@ -46,6 +46,7 @@ from .const import (
 from .sets import (
     FrameSetsError,
     apply_tv_mattes,
+    carry_entry,
     dhash_file,
     discover_sets,
     join_matte_id,
@@ -56,7 +57,6 @@ from .sets import (
     record_plan_results,
     save_manifest,
     scan_set,
-    sha256_file,
     split_matte_id,
     unwrap_service_response,
     validate_matte,
@@ -516,7 +516,6 @@ class FrameSetsManager:
                 manifest = await self.hass.async_add_executor_job(
                     load_manifest, folder
                 )
-                entries = manifest.setdefault("photos", {})
                 cleaned: list[dict[str, Any]] = []
                 unchanged: list[str] = []
                 failed: list[dict[str, str]] = []
@@ -554,21 +553,10 @@ class FrameSetsManager:
                             final = await self.hass.async_add_executor_job(
                                 apply_clean, src, new_filename, not ready
                             )
-                            entry = entries.pop(src.name, None)
-                            if entry is not None:
-                                if not ready:
-                                    # Content changed: the TV copy is the
-                                    # old version, so forget its id (the
-                                    # matte is kept) and let the next load
-                                    # upload this one.
-                                    entry.pop("content_id", None)
-                                    entry["sha256"] = await (
-                                        self.hass.async_add_executor_job(
-                                            sha256_file, final
-                                        )
-                                    )
-                                    entry["size"] = final.stat().st_size
-                                entries[final.name] = entry
+                            carry_entry(
+                                manifest, src.name, final.name,
+                                converted=not ready,
+                            )
                             cleaned.append(
                                 {
                                     "from": src.name,

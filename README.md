@@ -70,7 +70,8 @@ A photo in the folder is recognised as already on the Frame by, in order:
 3. optionally, a strict perceptual-hash match against the thumbnails
    SamsungTV Smart already downloaded, which adopts photos put on the TV
    before this integration existed. Ambiguous matches are never adopted;
-   the photo is uploaded instead.
+   the photo is uploaded instead. TV photos already recorded in any
+   `frame.json`, and files converted by Clean, are never adopted.
 
 If a file's contents change, it is re-uploaded and the old copy deleted.
 Duplicate files in a set each get their own copy on the TV.
