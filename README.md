@@ -156,8 +156,9 @@ unit: "%"
 | `sensor.…_loaded_photo_set` | Loaded set, status, and last result in attributes |
 | `select.…_default_matte_type` | Default matte type for uploads with no frame.json matte |
 | `select.…_default_matte_colour` | Default matte colour for uploads with no frame.json matte |
-| `text.…_frame_ready_directory` | Frame Ready Directory for converted pictures (default `/media/Frame/FrameReady`, excluded from the set scan) |
-| `button.…_convert_set` | Convert the selected set to 3840×2160 in the Frame Ready Directory, skipping names already there |
+| `select.…_ai_task` | AI task used to name pictures |
+| `text.…_ai_instructions` | Instructions sent to the AI task when naming a picture |
+| `button.…_convert_set` | Clean Photos in Photoset: AI naming + 3840×2160 conversion in place, originals backed up |
 | `button.…_remove_all_photos` | Delete every My Photos picture from the Frame (Art Store untouched) |
 | `sensor.…_load_progress` | Load/save progress in percent, with phase, message, and step counts in attributes |
 

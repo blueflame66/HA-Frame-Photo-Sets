@@ -13,6 +13,7 @@ sys.path.insert(
     str(Path(__file__).resolve().parents[1] / "custom_components" / "frame_photo_sets"),
 )
 
+import clean
 import convert
 import sets
 
@@ -252,3 +253,35 @@ def test_convert_image_landscape_and_portrait(tmp_path: Path) -> None:
     out2 = tmp_path / "out" / "port.jpg"
     assert convert.convert_image(port, out2) == "fill"
     assert Image.open(out2).size == (3840, 2160)
+
+
+def test_valid_photo_names() -> None:
+    assert clean.is_valid_photo_name("Art - Thomas Moran - Hopi Village.jpg")
+    assert clean.is_valid_photo_name("Photo - Sunset over the harbour.jpeg")
+    assert not clean.is_valid_photo_name("IMG_2303.jpeg")
+    assert not clean.is_valid_photo_name("Art - Only Artist.jpg")
+    assert not clean.is_valid_photo_name("winter art (3).jpeg")
+
+
+def test_sanitize_stem() -> None:
+    assert clean.sanitize_stem('"Art - A/B - Title.jpg"') == "Art - A-B - Title"
+    assert clean.sanitize_stem("  Photo -  Cat: asleep  ") == "Photo - Cat- asleep"
+
+
+def test_clean_apply_and_backup(tmp_path: Path) -> None:
+    from PIL import Image
+
+    src = tmp_path / "IMG_1.jpg"
+    Image.new("RGB", (1200, 900), (10, 20, 30)).save(src)
+    assert not clean.is_frame_ready(src)
+    backup = clean.backup_original(src, tmp_path / "originals")
+    assert backup.exists() and backup.parent.name == "originals"
+    final = clean.apply_clean(src, "Photo - Test.jpg", convert=True)
+    assert final.name == "Photo - Test.jpg"
+    assert clean.is_frame_ready(final)
+    assert not src.exists()
+    # Collision gets a numbered name, never a clobber.
+    other = tmp_path / "IMG_2.jpg"
+    Image.new("RGB", (3840, 2160), (1, 2, 3)).save(other)
+    moved = clean.apply_clean(other, "Photo - Test.jpg", convert=False)
+    assert moved.name == "Photo - Test (2).jpg"

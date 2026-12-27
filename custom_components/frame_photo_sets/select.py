@@ -21,6 +21,7 @@ async def async_setup_entry(
             FramePhotoSetSelect(manager, entry),
             FrameDefaultMatteTypeSelect(manager, entry),
             FrameDefaultMatteColourSelect(manager, entry),
+            FrameAiTaskSelect(manager, entry),
         ]
     )
 
@@ -83,3 +84,23 @@ class FrameDefaultMatteColourSelect(FrameSetsEntity, SelectEntity):
 
     async def async_select_option(self, option: str) -> None:
         await self._manager.async_set_default_matte_colour(option)
+
+
+class FrameAiTaskSelect(FrameSetsEntity, SelectEntity):
+    """AI task used to name pictures whose filename breaks the convention."""
+
+    _attr_icon = "mdi:robot-outline"
+
+    def __init__(self, manager: FrameSetsManager, entry: ConfigEntry) -> None:
+        super().__init__(manager, entry, "ai_task", "AI task for photo naming")
+
+    @property
+    def options(self) -> list[str]:
+        return self._manager.ai_task_options
+
+    @property
+    def current_option(self) -> str | None:
+        return self._manager.ai_task_entity
+
+    async def async_select_option(self, option: str) -> None:
+        await self._manager.async_set_ai_task_entity(option)

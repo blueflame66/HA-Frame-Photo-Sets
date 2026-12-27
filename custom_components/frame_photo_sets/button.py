@@ -64,20 +64,20 @@ class RefreshSetsButton(FrameSetsEntity, ButtonEntity):
 
 
 class ConvertSetButton(FrameSetsEntity, ButtonEntity):
-    """Convert the selected set's pictures to 3840x2160 in FrameReady."""
+    """Clean the selected set: AI naming plus 3840x2160 conversion."""
 
-    _attr_icon = "mdi:image-size-select-large"
+    _attr_icon = "mdi:image-auto-adjust"
 
     def __init__(self, manager: FrameSetsManager, entry: ConfigEntry) -> None:
         super().__init__(
-            manager, entry, "convert_set", "Convert photo set to FrameReady"
+            manager, entry, "convert_set", "Clean Photos in Photoset"
         )
 
     async def async_press(self) -> None:
-        result = await self._manager.async_convert_set()
+        result = await self._manager.async_clean_set()
         if not result.get("success"):
             raise HomeAssistantError(
-                f"Converting {result.get('set')} had failures; "
+                f"Cleaning {result.get('set')} had failures; "
                 "see the Frame Photo Sets status sensor"
             )
 

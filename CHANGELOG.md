@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.6.0
+
+- Convert photo set to FrameReady becomes Clean Photos in Photoset
+  (button and clean_set service), cleaning the selected set in place.
+  Each picture gets two checks: its filename must follow
+  'Art - <artist> - <title>' or 'Photo - <description>' — otherwise the
+  selected AI task names it from the image — and it must be exactly
+  3840x2160, otherwise it is converted frame_convert style. Before
+  either treatment the original is copied to an 'originals'
+  subdirectory (never uploaded, never in frame.json); renames move the
+  frame.json entry, and converted pictures keep their matte but are
+  re-uploaded on the next load.
+- New device controls: AI task for photo naming (select) and AI naming
+  instructions (text, with a default instruction). The Frame Ready
+  Directory control is retired; a leftover FrameReady folder still does
+  not appear as a set.
+
 ## 0.5.0
 
 - Remove all photos from Frame button (and remove_all_photos service):

@@ -16,6 +16,14 @@ from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
+from .clean import (
+    DEFAULT_AI_INSTRUCTIONS,
+    apply_clean,
+    backup_original,
+    is_frame_ready,
+    is_valid_photo_name,
+    sanitize_stem,
+)
 from .const import (
     CONF_ADOPT_EXISTING,
     CONF_DEFAULT_MATTE,
@@ -35,7 +43,6 @@ from .const import (
     MY_PHOTOS_CATEGORY,
     SAMSUNG_DOMAIN,
 )
-from .convert import convert_image
 from .sets import (
     FrameSetsError,
     apply_tv_mattes,
@@ -49,6 +56,7 @@ from .sets import (
     record_plan_results,
     save_manifest,
     scan_set,
+    sha256_file,
     split_matte_id,
     unwrap_service_response,
     validate_matte,
@@ -88,6 +96,8 @@ class FrameSetsManager:
         self._default_matte_type: str | None = None
         self._default_matte_colour: str | None = None
         self._frame_ready_dir: str | None = None
+        self._ai_task_entity: str | None = None
+        self._ai_instructions: str | None = None
 
     # -- configuration -----------------------------------------------------
     @property
@@ -155,6 +165,39 @@ class FrameSetsManager:
         await self.async_refresh()
         self._notify()
 
+    @property
+    def ai_task_options(self) -> list[str]:
+        return sorted(
+            state.entity_id
+            for state in self.hass.states.async_all("ai_task")
+        )
+
+    @property
+    def ai_task_entity(self) -> str | None:
+        if self._ai_task_entity in self.ai_task_options:
+            return self._ai_task_entity
+        options = self.ai_task_options
+        return options[0] if options else None
+
+    async def async_set_ai_task_entity(self, entity_id: str) -> None:
+        if entity_id not in self.ai_task_options:
+            raise HomeAssistantError(f"Unknown AI task: {entity_id}")
+        self._ai_task_entity = entity_id
+        await self._async_persist()
+        self._notify()
+
+    @property
+    def ai_instructions(self) -> str:
+        return self._ai_instructions or DEFAULT_AI_INSTRUCTIONS
+
+    async def async_set_ai_instructions(self, value: str) -> None:
+        text = str(value or "").strip()
+        if not text:
+            raise HomeAssistantError("AI naming instructions may not be empty")
+        self._ai_instructions = text
+        await self._async_persist()
+        self._notify()
+
     # -- lifecycle ----------------------------------------------------------
     async def async_setup(self) -> None:
         stored = await self._store.async_load() or {}
@@ -167,6 +210,10 @@ class FrameSetsManager:
             self._default_matte_colour = stored["default_matte_colour"]
         if stored.get("frame_ready_dir"):
             self._frame_ready_dir = stored["frame_ready_dir"]
+        if stored.get("ai_task_entity"):
+            self._ai_task_entity = stored["ai_task_entity"]
+        if stored.get("ai_instructions"):
+            self._ai_instructions = stored["ai_instructions"]
         await self.async_refresh()
         self._unsub_refresh = async_track_time_interval(
             self.hass, self._async_periodic_refresh, _REFRESH_INTERVAL
@@ -190,6 +237,8 @@ class FrameSetsManager:
                 "default_matte_type": self._default_matte_type,
                 "default_matte_colour": self._default_matte_colour,
                 "frame_ready_dir": self._frame_ready_dir,
+                "ai_task_entity": self._ai_task_entity,
+                "ai_instructions": self._ai_instructions,
             }
         )
 
@@ -383,20 +432,77 @@ class FrameSetsManager:
         return match_thumbnails(photo_hashes, thumbnail_hashes)
 
 
-    # -- FrameReady conversion ------------------------------------------------
-    async def async_convert_set(self, set_name: str | None = None) -> dict[str, Any]:
-        """Convert every picture in the selected set to 3840x2160.
+    # -- clean photos -----------------------------------------------------------
+    async def _async_ai_name(self, src: Path) -> str:
+        """Ask the selected AI task to name one picture; return a stem."""
+        entity_id = self.ai_task_entity
+        if not entity_id:
+            raise FrameSetsError(
+                "No AI task entity is available; add an AI Task "
+                "integration (such as Google AI or OpenAI) first"
+            )
+        if not self.hass.services.has_service("ai_task", "generate_data"):
+            raise FrameSetsError("ai_task.generate_data is not available")
+        # Local media source id for a file under /media.
+        try:
+            relative = src.resolve().relative_to(Path("/media").resolve())
+            media_id = f"media-source://media_source/local/{relative.as_posix()}"
+        except ValueError as err:
+            raise FrameSetsError(
+                f"{src} is not under /media, so it cannot be sent to the AI task"
+            ) from err
+        response = await self.hass.services.async_call(
+            "ai_task",
+            "generate_data",
+            {
+                "task_name": f"Name photo {src.name}",
+                "instructions": self.ai_instructions,
+                "entity_id": entity_id,
+                "structure": {
+                    "filename": {
+                        "selector": {"text": {}},
+                        "description": (
+                            "Filename without extension: 'Art - <artist> - "
+                            "<title>' or 'Photo - <short description>'"
+                        ),
+                        "required": True,
+                    }
+                },
+                "attachments": [
+                    {
+                        "media_content_id": media_id,
+                        "media_content_type": "image/jpeg",
+                    }
+                ],
+            },
+            blocking=True,
+            return_response=True,
+        )
+        data = (response or {}).get("data", response)
+        raw = data.get("filename") if isinstance(data, dict) else data
+        stem = sanitize_stem(str(raw or ""))
+        if not stem:
+            raise FrameSetsError(f"AI task returned no usable name for {src.name}")
+        if not is_valid_photo_name(stem):
+            stem = f"Photo - {stem}"
+        return stem
 
-        Results go to the Frame Ready Directory.  A picture whose output
-        name already exists there is skipped and logged as a warning, so
-        re-running the button only converts new pictures.
+    async def async_clean_set(self, set_name: str | None = None) -> dict[str, Any]:
+        """Clean every picture in the selected set, in place.
+
+        Two checks per picture: the filename follows 'Art - <artist> -
+        <title>' or 'Photo - <description>' (otherwise the AI task names
+        it from the image), and the picture is exactly 3840x2160
+        (otherwise it is converted, frame_convert style).  Before either
+        treatment the original file is copied to an 'originals'
+        subdirectory, which uploads and frame.json never look inside.
+        Renames move the frame.json entry to the new name.
         """
         target = validate_set_name(set_name or self.selected_set or "")
         async with self._lock:
             self.busy = True
             self._set_progress(
-                "converting", f"converting {target} to FrameReady",
-                done=0, total=0,
+                "cleaning", f"cleaning photos in {target}", done=0, total=0
             )
             try:
                 folder = Path(self.root_folder) / target
@@ -405,53 +511,88 @@ class FrameSetsManager:
                 )
                 if not photos:
                     raise FrameSetsError(
-                        f"No pictures found in {folder}; nothing to convert"
+                        f"No pictures found in {folder}; nothing to clean"
                     )
-                out_dir = Path(self.frame_ready_dir)
-                converted: list[str] = []
-                skipped: list[str] = []
+                manifest = await self.hass.async_add_executor_job(
+                    load_manifest, folder
+                )
+                entries = manifest.setdefault("photos", {})
+                cleaned: list[dict[str, Any]] = []
+                unchanged: list[str] = []
                 failed: list[dict[str, str]] = []
                 self._set_progress(
-                    "converting",
-                    f"converting {len(photos)} picture(s) from {target}",
+                    "cleaning",
+                    f"cleaning {len(photos)} picture(s) in {target}",
                     done=0, total=len(photos),
                 )
                 for index, src in enumerate(photos):
-                    dst = out_dir / (src.stem + ".jpg")
-                    if dst.exists():
-                        _LOGGER.warning(
-                            "FrameReady: skipping %s, %s already exists",
-                            src.name, dst,
-                        )
-                        skipped.append(src.name)
-                    else:
-                        self._set_progress(
-                            "converting",
-                            f"converting {src.name} ({index + 1}/{len(photos)})",
-                        )
-                        try:
-                            await self.hass.async_add_executor_job(
-                                convert_image, src, dst
-                            )
-                            converted.append(dst.name)
-                        except Exception as err:  # noqa: BLE001 - report per file
-                            _LOGGER.warning(
-                                "FrameReady: could not convert %s: %s",
-                                src.name, err,
-                            )
-                            failed.append(
-                                {"filename": src.name, "error": str(err)}
-                            )
-                    self._advance_progress(
-                        "converting",
-                        f"converted {index + 1}/{len(photos)} from {target}",
+                    self._set_progress(
+                        "cleaning",
+                        f"checking {src.name} ({index + 1}/{len(photos)})",
                     )
+                    try:
+                        name_ok = is_valid_photo_name(src.name)
+                        ready = await self.hass.async_add_executor_job(
+                            is_frame_ready, src
+                        )
+                        if name_ok and ready:
+                            unchanged.append(src.name)
+                        else:
+                            if name_ok:
+                                stem = src.stem
+                            else:
+                                self._set_progress(
+                                    "cleaning",
+                                    f"asking AI to name {src.name} "
+                                    f"({index + 1}/{len(photos)})",
+                                )
+                                stem = await self._async_ai_name(src)
+                            new_filename = stem + (".jpg" if not ready else src.suffix)
+                            await self.hass.async_add_executor_job(
+                                backup_original, src, folder / "originals"
+                            )
+                            final = await self.hass.async_add_executor_job(
+                                apply_clean, src, new_filename, not ready
+                            )
+                            entry = entries.pop(src.name, None)
+                            if entry is not None:
+                                if not ready:
+                                    # Content changed: the TV copy is the
+                                    # old version, so forget its id (the
+                                    # matte is kept) and let the next load
+                                    # upload this one.
+                                    entry.pop("content_id", None)
+                                    entry["sha256"] = await (
+                                        self.hass.async_add_executor_job(
+                                            sha256_file, final
+                                        )
+                                    )
+                                    entry["size"] = final.stat().st_size
+                                entries[final.name] = entry
+                            cleaned.append(
+                                {
+                                    "from": src.name,
+                                    "to": final.name,
+                                    "renamed": final.name != src.name,
+                                    "converted": not ready,
+                                }
+                            )
+                    except Exception as err:  # noqa: BLE001 - report per file
+                        _LOGGER.warning(
+                            "Clean photos: could not clean %s: %s", src.name, err
+                        )
+                        failed.append({"filename": src.name, "error": str(err)})
+                    self._advance_progress(
+                        "cleaning", f"cleaned {index + 1}/{len(photos)} in {target}"
+                    )
+                await self.hass.async_add_executor_job(
+                    save_manifest, folder, manifest
+                )
                 result = {
                     "success": not failed,
                     "set": target,
-                    "frame_ready_dir": str(out_dir),
-                    "converted": converted,
-                    "skipped_existing": skipped,
+                    "cleaned": cleaned,
+                    "unchanged": unchanged,
                     "failed": failed,
                     "finished_at": dt_util.now().isoformat(),
                 }
@@ -460,21 +601,22 @@ class FrameSetsManager:
                 if failed:
                     self._set_progress(
                         "error",
-                        f"converting {target} finished with "
-                        f"{len(failed)} failure(s)",
+                        f"cleaning {target} finished with {len(failed)} failure(s)",
                     )
-                    self._set_status("error", f"{len(failed)} picture(s) failed to convert")
+                    self._set_status(
+                        "error", f"{len(failed)} picture(s) could not be cleaned"
+                    )
                 else:
                     self._set_progress(
                         "done",
-                        f"converted {len(converted)} picture(s) from {target} "
-                        f"to FrameReady ({len(skipped)} skipped, already there)",
+                        f"cleaned {target}: {len(cleaned)} changed, "
+                        f"{len(unchanged)} already clean",
                         done=len(photos), total=len(photos),
                     )
                     self._set_status("idle")
                 return result
             except (FrameSetsError, HomeAssistantError) as err:
-                self._set_progress("error", f"converting {target} failed: {err}")
+                self._set_progress("error", f"cleaning {target} failed: {err}")
                 self._set_status("error", str(err))
                 raise HomeAssistantError(str(err)) from err
             finally:

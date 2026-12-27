@@ -18,7 +18,7 @@ PLATFORMS = [Platform.SELECT, Platform.BUTTON, Platform.SENSOR, Platform.TEXT]
 SERVICE_LOAD_SET = "load_set"
 SERVICE_SAVE_MATTES = "save_mattes"
 SERVICE_REFRESH = "refresh"
-SERVICE_CONVERT_SET = "convert_set"
+SERVICE_CONVERT_SET = "clean_set"
 SERVICE_REMOVE_ALL_PHOTOS = "remove_all_photos"
 
 
@@ -79,9 +79,9 @@ def _async_register_services(hass: HomeAssistant) -> None:
         except FrameSetsError as err:
             raise HomeAssistantError(str(err)) from err
 
-    async def _convert_set(call: ServiceCall) -> dict:
+    async def _clean_set(call: ServiceCall) -> dict:
         try:
-            return await _manager(hass).async_convert_set(call.data.get("set"))
+            return await _manager(hass).async_clean_set(call.data.get("set"))
         except FrameSetsError as err:
             raise HomeAssistantError(str(err)) from err
 
@@ -117,7 +117,7 @@ def _async_register_services(hass: HomeAssistant) -> None:
     hass.services.async_register(
         DOMAIN,
         SERVICE_CONVERT_SET,
-        _convert_set,
+        _clean_set,
         schema=vol.Schema({vol.Optional("set"): cv.string}),
         supports_response=SupportsResponse.OPTIONAL,
     )

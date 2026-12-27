@@ -36,13 +36,15 @@ refresh:
   name: Refresh photo sets
   description: Rescan the root folder for set subdirectories.
 
-convert_set:
-  name: Convert photo set to FrameReady
+clean_set:
+  name: Clean Photos in Photoset
   description: >-
-    Convert every picture in a set to exactly 3840x2160 (landscape cropped,
-    portrait kept whole on a blurred fill) and write the results to the
-    Frame Ready Directory. Pictures whose output name already exists there
-    are skipped and logged as a warning.
+    Check every picture in a set: filenames must follow 'Art - <artist> -
+    <title>' or 'Photo - <description>' (otherwise the selected AI task
+    names the picture from the image), and pictures must be exactly
+    3840x2160 (otherwise converted in place). Originals are copied to an
+    'originals' subdirectory before either treatment, and frame.json
+    entries follow renames.
   fields:
     set:
       name: Photo set

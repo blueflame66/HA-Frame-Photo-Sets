@@ -44,7 +44,7 @@ class FramePhotoSetStatus(FrameSetsEntity, SensorEntity):
             "available_sets": manager.sets,
             "root_folder": manager.root_folder,
             "media_player": manager.media_player,
-            "frame_ready_dir": manager.frame_ready_dir,
+            "ai_task_entity": manager.ai_task_entity,
             "default_matte_id": manager.default_matte_id,
             "default_matte_type": manager.default_matte_type,
             "default_matte_colour": manager.default_matte_colour,
