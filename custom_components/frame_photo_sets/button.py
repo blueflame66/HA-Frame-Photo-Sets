@@ -54,13 +54,25 @@ class SaveMattesButton(FrameSetsEntity, ButtonEntity):
 
 
 class RefreshSetsButton(FrameSetsEntity, ButtonEntity):
+    """Rescan the root folder, then reconcile every set's frame.json.
+
+    Entries for new files are copied in from another set's frame.json
+    when the same file is represented there; entries for files no longer
+    in their folder are pruned.
+    """
+
     _attr_icon = "mdi:refresh"
 
     def __init__(self, manager: FrameSetsManager, entry: ConfigEntry) -> None:
         super().__init__(manager, entry, "refresh", "Refresh photo sets")
 
     async def async_press(self) -> None:
-        await self._manager.async_refresh()
+        result = await self._manager.async_refresh_and_sync()
+        if not result.get("success"):
+            raise HomeAssistantError(
+                "Refreshing photo sets had failures; "
+                "see the Frame Photo Sets status sensor"
+            )
 
 
 class ConvertSetButton(FrameSetsEntity, ButtonEntity):

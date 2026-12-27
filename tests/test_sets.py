@@ -226,17 +226,14 @@ def test_unwrap_service_response() -> None:
     assert sets.unwrap_service_response(None, "media_player.frame") == {}
 
 
-def test_discover_sets_excludes_frame_ready(tmp_path: Path) -> None:
+def test_discover_sets_lists_every_set_folder(tmp_path: Path) -> None:
+    # No folder is special any more: a leftover FrameReady folder would
+    # simply appear as another set.
     for name in ("Christmas", "Glenns Test", "FrameReady", "@eaDir"):
         (tmp_path / name).mkdir()
     assert sets.discover_sets(tmp_path) == [
         "Christmas", "FrameReady", "Glenns Test",
     ]
-    assert sets.discover_sets(tmp_path, tmp_path / "FrameReady") == [
-        "Christmas", "Glenns Test",
-    ]
-    # Exclusion outside the root changes nothing.
-    assert "FrameReady" in sets.discover_sets(tmp_path, "/media/Elsewhere")
 
 
 def test_convert_image_landscape_and_portrait(tmp_path: Path) -> None:
@@ -280,12 +277,12 @@ def test_clean_apply_and_backup(tmp_path: Path) -> None:
 
     src = tmp_path / "IMG_1.jpg"
     Image.new("RGB", (1200, 900), (10, 20, 30)).save(src)
-    assert not clean.is_frame_ready(src)
+    assert not clean.is_frame_sized(src)
     backup = clean.backup_original(src, tmp_path / "originals")
     assert backup.exists() and backup.parent.name == "originals"
     final = clean.apply_clean(src, "Photo - Test.jpg", convert=True)
     assert final.name == "Photo - Test.jpg"
-    assert clean.is_frame_ready(final)
+    assert clean.is_frame_sized(final)
     assert not src.exists()
     # Collision gets a numbered name, never a clobber.
     other = tmp_path / "IMG_2.jpg"
@@ -343,3 +340,124 @@ def test_untracked_tv_photo_is_still_adopted():
         photos=[_photo("a.jpg", "new")], manifest={"photos": {}}, tv_artwork=TV,
         thumbnail_matches={"a.jpg": "MY_F1"})
     assert plan["adopted"] == ["a.jpg"]
+
+
+def test_default_ai_instructions() -> None:
+    assert clean.DEFAULT_AI_INSTRUCTIONS == (
+        "Look at this image and reply with only a filename, no extension "
+        "and no other text. If you can find it as a painting or a poster "
+        "reply with: 'Art - <artist> - <title>'. If it is a photo, then "
+        "reply with: Photo - <short description of photo>. Otherwise "
+        "reply with original filename (without extension). Keep it under "
+        "80 characters."
+    )
+    assert clean.PREVIOUS_DEFAULT_AI_INSTRUCTIONS != clean.DEFAULT_AI_INSTRUCTIONS
+
+
+def _write_set(root: Path, name: str, files: dict[str, bytes],
+               entries: dict | None = None) -> Path:
+    folder = root / name
+    folder.mkdir(parents=True)
+    for filename, content in files.items():
+        (folder / filename).write_bytes(content)
+    if entries is not None:
+        sets.save_manifest(folder, {"version": 1, "photos": entries})
+    return folder
+
+
+def _entry_for(content: bytes, **extra) -> dict:
+    import hashlib
+
+    return {"sha256": hashlib.sha256(content).hexdigest(),
+            "size": len(content), **extra}
+
+
+def test_sync_copies_entry_for_moved_file_then_prunes_old_set(
+        tmp_path: Path) -> None:
+    # The file was moved from Old to New: New has no frame.json yet, and
+    # Old's entry must be copied across before Old's is pruned.
+    entry = _entry_for(b"picture", content_id="MY_F1",
+                       matte_id="shadowbox_sage")
+    _write_set(tmp_path, "Old", {}, {"a.jpg": entry, "stale.jpg": {}})
+    _write_set(tmp_path, "New", {"a.jpg": b"picture"})
+
+    result = sets.sync_manifests(tmp_path)
+
+    assert result["copied"] == [{
+        "set": "New", "filename": "a.jpg",
+        "from_set": "Old", "from_filename": "a.jpg",
+    }]
+    assert result["pruned"] == [
+        {"set": "Old", "filename": "a.jpg"},
+        {"set": "Old", "filename": "stale.jpg"},
+    ]
+    assert result["failed"] == []
+    assert sets.load_manifest(tmp_path / "New")["photos"] == {"a.jpg": entry}
+    assert sets.load_manifest(tmp_path / "Old")["photos"] == {}
+
+
+def test_sync_recognises_renamed_copy_and_ignores_same_name(
+        tmp_path: Path) -> None:
+    entry = _entry_for(b"same contents", matte_id="modernthin_navy")
+    _write_set(tmp_path, "Source", {"original.jpg": b"same contents"},
+               {"original.jpg": entry})
+    # Renamed copy of the same file, plus a different picture that merely
+    # shares the source filename: only the renamed copy inherits.
+    _write_set(tmp_path, "Target",
+               {"renamed.jpg": b"same contents",
+                "original.jpg": b"different picture"},
+               {})
+
+    result = sets.sync_manifests(tmp_path)
+
+    assert [c["filename"] for c in result["copied"]] == ["renamed.jpg"]
+    photos = sets.load_manifest(tmp_path / "Target")["photos"]
+    assert photos == {"renamed.jpg": entry}
+    # The source set is untouched: its file is still there.
+    assert sets.load_manifest(tmp_path / "Source")["photos"] == {
+        "original.jpg": entry
+    }
+
+
+def test_sync_prefers_same_filename_source(tmp_path: Path) -> None:
+    _write_set(tmp_path, "Aaa", {"other.jpg": b"pic"},
+               {"other.jpg": _entry_for(b"pic", matte_id="modernthin_navy")})
+    _write_set(tmp_path, "Zzz", {"a.jpg": b"pic"},
+               {"a.jpg": _entry_for(b"pic", matte_id="shadowbox_sage")})
+    _write_set(tmp_path, "New", {"a.jpg": b"pic"}, {})
+
+    result = sets.sync_manifests(tmp_path)
+
+    assert result["copied"][0]["from_set"] == "Zzz"
+    entry = sets.load_manifest(tmp_path / "New")["photos"]["a.jpg"]
+    assert entry["matte_id"] == "shadowbox_sage"
+
+
+def test_sync_leaves_unchanged_manifests_alone(tmp_path: Path) -> None:
+    entry = _entry_for(b"pic", matte_id="none")
+    folder = _write_set(tmp_path, "Set", {"a.jpg": b"pic"}, {"a.jpg": entry})
+    before = (folder / "frame.json").read_bytes()
+    # A set with a new file nobody else represents gets no frame.json
+    # created for it, and the new file simply stays unrepresented.
+    _write_set(tmp_path, "Fresh", {"new.jpg": b"brand new"})
+
+    result = sets.sync_manifests(tmp_path)
+
+    assert result["copied"] == [] and result["pruned"] == []
+    assert result["failed"] == []
+    assert (folder / "frame.json").read_bytes() == before
+    assert not (tmp_path / "Fresh" / "frame.json").exists()
+
+
+def test_sync_reports_corrupt_manifest_and_syncs_the_rest(
+        tmp_path: Path) -> None:
+    broken = _write_set(tmp_path, "Broken", {"a.jpg": b"pic"})
+    (broken / "frame.json").write_text("{not json")
+    _write_set(tmp_path, "Fine", {}, {"gone.jpg": {}})
+
+    result = sets.sync_manifests(tmp_path)
+
+    assert [f["set"] for f in result["failed"]] == ["Broken"]
+    assert result["pruned"] == [{"set": "Fine", "filename": "gone.jpg"}]
+    # The corrupt manifest is never overwritten.
+    assert (broken / "frame.json").read_text() == "{not json"

@@ -18,9 +18,10 @@ from homeassistant.util import dt as dt_util
 
 from .clean import (
     DEFAULT_AI_INSTRUCTIONS,
+    PREVIOUS_DEFAULT_AI_INSTRUCTIONS,
     apply_clean,
     backup_original,
-    is_frame_ready,
+    is_frame_sized,
     is_valid_photo_name,
     sanitize_stem,
 )
@@ -32,7 +33,6 @@ from .const import (
     CONF_SLIDESHOW_DURATION,
     CONF_SLIDESHOW_SHUFFLE,
     CONF_THROTTLE,
-    DEFAULT_FRAME_READY_DIR,
     DEFAULT_MATTE_ID,
     DEFAULT_ROOT_FOLDER,
     DEFAULT_SLIDESHOW_DURATION,
@@ -58,6 +58,7 @@ from .sets import (
     save_manifest,
     scan_set,
     split_matte_id,
+    sync_manifests,
     unwrap_service_response,
     validate_matte,
     validate_set_name,
@@ -95,7 +96,6 @@ class FrameSetsManager:
         # Device-select overrides for the default matte; None = use config.
         self._default_matte_type: str | None = None
         self._default_matte_colour: str | None = None
-        self._frame_ready_dir: str | None = None
         self._ai_task_entity: str | None = None
         self._ai_instructions: str | None = None
 
@@ -150,22 +150,6 @@ class FrameSetsManager:
         self._notify()
 
     @property
-    def frame_ready_dir(self) -> str:
-        return self._frame_ready_dir or DEFAULT_FRAME_READY_DIR
-
-    async def async_set_frame_ready_dir(self, value: str) -> None:
-        path = str(value or "").strip()
-        if not path.startswith("/"):
-            raise HomeAssistantError(
-                "Frame Ready Directory must be an absolute path, "
-                f"such as {DEFAULT_FRAME_READY_DIR}"
-            )
-        self._frame_ready_dir = path.rstrip("/") or "/"
-        await self._async_persist()
-        await self.async_refresh()
-        self._notify()
-
-    @property
     def ai_task_options(self) -> list[str]:
         return sorted(
             state.entity_id
@@ -208,11 +192,13 @@ class FrameSetsManager:
             self._default_matte_type = stored["default_matte_type"]
         if stored.get("default_matte_colour") in MATTE_COLOURS:
             self._default_matte_colour = stored["default_matte_colour"]
-        if stored.get("frame_ready_dir"):
-            self._frame_ready_dir = stored["frame_ready_dir"]
         if stored.get("ai_task_entity"):
             self._ai_task_entity = stored["ai_task_entity"]
-        if stored.get("ai_instructions"):
+        if stored.get("ai_instructions") not in (
+            None,
+            "",
+            PREVIOUS_DEFAULT_AI_INSTRUCTIONS,
+        ):
             self._ai_instructions = stored["ai_instructions"]
         await self.async_refresh()
         self._unsub_refresh = async_track_time_interval(
@@ -236,7 +222,6 @@ class FrameSetsManager:
                 "last_result": self.last_result,
                 "default_matte_type": self._default_matte_type,
                 "default_matte_colour": self._default_matte_colour,
-                "frame_ready_dir": self._frame_ready_dir,
                 "ai_task_entity": self._ai_task_entity,
                 "ai_instructions": self._ai_instructions,
             }
@@ -292,13 +277,78 @@ class FrameSetsManager:
         self._notify()
 
     async def async_refresh(self) -> list[str]:
+        """Rescan the root folder for sets.  No frame.json is touched.
+
+        This is the periodic/setup refresh; the Refresh photo sets button
+        and service use async_refresh_and_sync instead.
+        """
         sets = await self.hass.async_add_executor_job(
-            discover_sets, self.root_folder, self.frame_ready_dir
+            discover_sets, self.root_folder
         )
         if sets != self.sets:
             self.sets = sets
             self._notify()
         return self.sets
+
+    async def async_refresh_and_sync(self) -> dict[str, Any]:
+        """Refresh the set list, then reconcile every frame.json.
+
+        New files (no entry in their own set's frame.json) inherit the
+        entry for the same file contents from another set's frame.json
+        when one exists; entries for files no longer in their folder are
+        then pruned.  See sets.sync_manifests for the exact rules.
+        """
+        async with self._lock:
+            self.busy = True
+            self._set_progress(
+                "refreshing", "refreshing photo sets", done=0, total=1
+            )
+            try:
+                sets = await self.async_refresh()
+                self._set_progress(
+                    "refreshing",
+                    f"checking frame.json in {len(sets)} set(s)",
+                )
+                outcome = await self.hass.async_add_executor_job(
+                    sync_manifests, self.root_folder, sets
+                )
+                result = {
+                    "success": not outcome["failed"],
+                    **outcome,
+                    "finished_at": dt_util.now().isoformat(),
+                }
+                self.last_result = result
+                await self._async_persist()
+                summary = (
+                    f"{len(outcome['copied'])} entr"
+                    f"{'y' if len(outcome['copied']) == 1 else 'ies'} copied in, "
+                    f"{len(outcome['pruned'])} pruned"
+                )
+                if outcome["failed"]:
+                    self._set_progress(
+                        "error",
+                        f"refresh finished with "
+                        f"{len(outcome['failed'])} failure(s): {summary}",
+                        done=1,
+                    )
+                    self._set_status(
+                        "error",
+                        f"{len(outcome['failed'])} set(s) could not be "
+                        "checked; see the Frame Photo Sets status sensor",
+                    )
+                else:
+                    self._set_progress(
+                        "done", f"refreshed photo sets: {summary}", done=1
+                    )
+                    self._set_status("idle")
+                return result
+            except (FrameSetsError, HomeAssistantError) as err:
+                self._set_progress("error", f"refresh failed: {err}")
+                self._set_status("error", str(err))
+                raise HomeAssistantError(str(err)) from err
+            finally:
+                self.busy = False
+                self._notify()
 
     # -- SamsungTV Smart service calls ---------------------------------------
     async def _async_tv_call(self, service: str, data: dict[str, Any]) -> dict[str, Any]:
@@ -338,7 +388,7 @@ class FrameSetsManager:
         root = Path(self.root_folder)
         manifest = load_manifest(root / target_set)
         others: dict[str, dict[str, Any]] = {}
-        for name in discover_sets(root, self.frame_ready_dir):
+        for name in discover_sets(root):
             if name == target_set:
                 continue
             try:
@@ -532,7 +582,7 @@ class FrameSetsManager:
                     try:
                         name_ok = is_valid_photo_name(src.name)
                         ready = await self.hass.async_add_executor_job(
-                            is_frame_ready, src
+                            is_frame_sized, src
                         )
                         if name_ok and ready:
                             unchanged.append(src.name)

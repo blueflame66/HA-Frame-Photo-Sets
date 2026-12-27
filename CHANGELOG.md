@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.6.4
+
+- Refresh photo sets button (and the refresh service) now reconciles
+  every set's frame.json after rescanning the root folder: a new file
+  (no entry in its own set's frame.json) inherits the entry for the
+  same file contents from another set's frame.json when one exists,
+  and entries for files no longer in their folder are then pruned.
+  Copying before pruning carries a moved file's matte to its new set.
+  The 5-minute automatic rescan still only refreshes the set list.
+- New default AI naming instructions: paintings/posters are named
+  'Art - <artist> - <title>', photos 'Photo - <short description>',
+  anything else keeps its original filename. A stored copy of the old
+  default is replaced; customised instructions are kept.
+- The Frame Ready Directory is gone entirely: no control, no stored
+  setting, and no folder excluded from the set scan. A leftover
+  FrameReady folder under the root would now appear as a set.
+
 ## 0.6.3
 
 - Fix an edited photo staying on its old version after Save mattes (or

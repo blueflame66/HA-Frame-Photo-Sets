@@ -76,6 +76,28 @@ A photo in the folder is recognised as already on the Frame by, in order:
 If a file's contents change, it is re-uploaded and the old copy deleted.
 Duplicate files in a set each get their own copy on the TV.
 
+## Refresh photo sets
+
+The **Refresh photo sets** button (and the `frame_photo_sets.refresh`
+service) rescans the root folder, then reconciles every set's
+`frame.json` with the files on disk:
+
+1. **Copy in** — a file with no entry in its own set's `frame.json` is
+   looked up in every other set's `frame.json`. The same file means the
+   same contents (file hash), so a renamed copy is recognised and a
+   same-named but different picture inherits nothing. A match's entry —
+   matte, TV content id, hash, size — is copied into this set's
+   `frame.json` under the new file's name.
+2. **Prune** — entries naming files that are no longer in their folder
+   are removed from that folder's `frame.json`.
+
+Copying before pruning means moving a file from one set to another
+carries its matte across before the old set's entry is pruned. The
+result (entries copied in, entries pruned, any failures) is in the
+**Loaded photo set** sensor's `last_result` attribute and returned by
+the service. The automatic rescan every 5 minutes only refreshes the
+set list; it never touches `frame.json`.
+
 ## Matte round-trip
 
 - **Load** applies each photo's saved matte: uploaded photos are sent with
@@ -153,7 +175,7 @@ unit: "%"
 | `select.…_photo_set` | Choose a set (options are the root folder's subdirectories, rescanned every 5 minutes) |
 | `button.…_load_photo_set` | Load the selected set (diff, as above) |
 | `button.…_save_mattes_to_folder` | Save the TV's current mattes into the loaded set |
-| `button.…_refresh_photo_sets` | Rescan the root folder now |
+| `button.…_refresh_photo_sets` | Rescan the root folder now, copy frame.json entries in for new files, prune entries for missing files |
 | `sensor.…_loaded_photo_set` | Loaded set, status, and last result in attributes |
 | `select.…_default_matte_type` | Default matte type for uploads with no frame.json matte |
 | `select.…_default_matte_colour` | Default matte colour for uploads with no frame.json matte |
@@ -164,7 +186,9 @@ unit: "%"
 | `sensor.…_load_progress` | Load/save progress in percent, with phase, message, and step counts in attributes |
 
 Services: `frame_photo_sets.load_set` (`set`, `dry_run`),
-`frame_photo_sets.save_mattes` (`set`), `frame_photo_sets.refresh`.
+`frame_photo_sets.save_mattes` (`set`), `frame_photo_sets.refresh`,
+`frame_photo_sets.clean_set` (`set`),
+`frame_photo_sets.remove_all_photos`.
 All return response data when called with a response variable.
 
 ## Options

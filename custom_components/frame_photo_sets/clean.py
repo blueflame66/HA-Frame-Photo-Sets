@@ -18,6 +18,17 @@ VALID_NAME = re.compile(
 
 DEFAULT_AI_INSTRUCTIONS = (
     "Look at this image and reply with only a filename, no extension and "
+    "no other text. If you can find it as a painting or a poster reply "
+    "with: 'Art - <artist> - <title>'. If it is a photo, then reply "
+    "with: Photo - <short description of photo>. Otherwise reply with "
+    "original filename (without extension). Keep it under 80 characters."
+)
+
+# The pre-0.6.4 default.  A stored copy of exactly this text is dropped on
+# setup so the new default takes effect; genuinely customised instructions
+# are kept.
+PREVIOUS_DEFAULT_AI_INSTRUCTIONS = (
+    "Look at this image and reply with only a filename, no extension and "
     "no other text: 'Art - <artist> - <title>' for artwork (artist "
     "'Unknown' if unsure), or 'Photo - <short description>' for a "
     "photograph. Keep it under 80 characters."
@@ -48,7 +59,7 @@ def sanitize_stem(raw: str) -> str:
     return stem[:120].strip()
 
 
-def is_frame_ready(path: str | Path) -> bool:
+def is_frame_sized(path: str | Path) -> bool:
     """True when the picture is already exactly 3840x2160."""
     try:
         from PIL import Image, ImageOps

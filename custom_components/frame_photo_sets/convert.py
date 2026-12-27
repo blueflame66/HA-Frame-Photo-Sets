@@ -1,4 +1,4 @@
-"""FrameReady conversion: the frame_convert routine, inside the integration.
+"""3840x2160 conversion: the frame_convert routine, inside the integration.
 
 Landscape photos are scaled and cropped to exactly 3840x2160 (crop biased
 upward so horizons/heads survive).  Portrait/square photos are kept whole,

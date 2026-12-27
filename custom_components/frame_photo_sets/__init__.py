@@ -92,8 +92,7 @@ def _async_register_services(hass: HomeAssistant) -> None:
             raise HomeAssistantError(str(err)) from err
 
     async def _refresh(call: ServiceCall) -> dict:
-        sets = await _manager(hass).async_refresh()
-        return {"sets": sets}
+        return await _manager(hass).async_refresh_and_sync()
 
     hass.services.async_register(
         DOMAIN,

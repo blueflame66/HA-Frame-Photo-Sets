@@ -6,6 +6,7 @@ unit-tested on its own.  The manager module is the Home Assistant glue.
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import os
@@ -75,32 +76,17 @@ def validate_set_name(name: Any) -> str:
 IGNORED_SET_NAMES = {"@eadir", "#recycle", "@tmp", "lost+found"}
 
 
-def discover_sets(
-    root: str | Path, exclude: str | Path | None = None
-) -> list[str]:
-    """Return sorted names of set subdirectories under ``root``.
-
-    ``exclude`` (the FrameReady directory) is left out when it is a direct
-    subdirectory of ``root``, so converted output never appears as a set.
-    """
+def discover_sets(root: str | Path) -> list[str]:
+    """Return sorted names of set subdirectories under ``root``."""
     root_path = Path(root)
     if not root_path.is_dir():
         return []
-    excluded: set[str] = set()
-    if exclude:
-        try:
-            relative = Path(exclude).resolve().relative_to(root_path.resolve())
-        except ValueError:
-            relative = None
-        if relative is not None and len(relative.parts) == 1:
-            excluded.add(relative.parts[0].casefold())
     names = [
         entry.name
         for entry in root_path.iterdir()
         if entry.is_dir()
         and not entry.name.startswith(".")
         and entry.name.casefold() not in IGNORED_SET_NAMES
-        and entry.name.casefold() not in excluded
     ]
     return sorted(names, key=str.casefold)
 
@@ -186,6 +172,150 @@ def save_manifest(folder: str | Path, manifest: dict[str, Any]) -> None:
         except OSError:
             pass
         raise
+
+
+def list_image_names(folder: str | Path) -> list[str]:
+    """Sorted image filenames directly inside a set folder (no hashing)."""
+    folder_path = Path(folder)
+    if not folder_path.is_dir():
+        raise FrameSetsError(f"Photo set folder does not exist: {folder_path}")
+    return sorted(
+        (
+            entry.name
+            for entry in folder_path.iterdir()
+            if entry.is_file()
+            and not entry.name.startswith(".")
+            and entry.suffix.lower() in IMAGE_EXTENSIONS
+        ),
+        key=str.casefold,
+    )
+
+
+def sync_manifests(
+    root: str | Path, set_names: list[str] | None = None
+) -> dict[str, Any]:
+    """Reconcile every set's frame.json with the files on disk.
+
+    Two passes over all sets, in this order:
+
+    1. Copy in: a file with no entry in its own set's frame.json is
+       looked up in every other set's frame.json.  "That file" means the
+       same contents (sha256), as everywhere else in this integration, so
+       a renamed copy is recognised and a same-named but different
+       picture inherits nothing.  A match's entry (matte, content id,
+       hash, size) is copied verbatim under the new file's name.  When
+       several sets hold the file, an entry under the same filename wins,
+       then the first set in sorted order.
+    2. Prune: entries naming files that are no longer in their set
+       folder are removed.
+
+    Copying before pruning means moving a file between sets carries its
+    entry to the new set before the old set's entry is pruned.  Only
+    manifests that changed are rewritten.  A set whose frame.json cannot
+    be read is reported in ``failed`` and left untouched, as is any file
+    that cannot be hashed; the other sets still sync.
+    """
+    root_path = Path(root)
+    names = discover_sets(root_path) if set_names is None else list(set_names)
+    copied: list[dict[str, str]] = []
+    pruned: list[dict[str, str]] = []
+    failed: list[dict[str, str]] = []
+
+    manifests: dict[str, dict[str, Any]] = {}
+    image_names: dict[str, list[str]] = {}
+    for name in names:
+        folder = root_path / name
+        try:
+            manifests[name] = load_manifest(folder)
+            image_names[name] = list_image_names(folder)
+        except FrameSetsError as err:
+            failed.append({"set": name, "error": str(err)})
+
+    # Snapshot of every readable entry, by content hash, taken before any
+    # copying or pruning so a source entry is still there to copy from
+    # even when its own file has been moved away.
+    by_sha: dict[str, list[dict[str, Any]]] = {}
+    for name in names:
+        manifest = manifests.get(name)
+        if manifest is None:
+            continue
+        for filename, entry in manifest.get("photos", {}).items():
+            if entry.get("sha256"):
+                by_sha.setdefault(str(entry["sha256"]), []).append(
+                    {"set": name, "filename": filename, "entry": entry}
+                )
+
+    changed: set[str] = set()
+
+    # Pass 1: copy representations in for new files.
+    for name in names:
+        manifest = manifests.get(name)
+        if manifest is None:
+            continue
+        entries = manifest.setdefault("photos", {})
+        for filename in image_names[name]:
+            if filename in entries:
+                continue
+            try:
+                digest = sha256_file(root_path / name / filename)
+            except OSError as err:
+                failed.append(
+                    {"set": name, "filename": filename, "error": str(err)}
+                )
+                continue
+            candidates = [
+                candidate
+                for candidate in by_sha.get(digest, [])
+                if candidate["set"] != name
+            ]
+            if not candidates:
+                continue
+            candidates.sort(
+                key=lambda c: (
+                    c["filename"] != filename,
+                    names.index(c["set"]),
+                    c["filename"].casefold(),
+                )
+            )
+            source = candidates[0]
+            entries[filename] = copy.deepcopy(source["entry"])
+            changed.add(name)
+            copied.append(
+                {
+                    "set": name,
+                    "filename": filename,
+                    "from_set": source["set"],
+                    "from_filename": source["filename"],
+                }
+            )
+
+    # Pass 2: prune entries for files no longer in their folder.
+    for name in names:
+        manifest = manifests.get(name)
+        if manifest is None:
+            continue
+        entries = manifest.setdefault("photos", {})
+        present = set(image_names[name])
+        for filename in sorted(entries, key=str.casefold):
+            if filename not in present:
+                del entries[filename]
+                changed.add(name)
+                pruned.append({"set": name, "filename": filename})
+
+    for name in names:
+        if name not in changed:
+            continue
+        try:
+            save_manifest(root_path / name, manifests[name])
+        except OSError as err:
+            failed.append({"set": name, "error": str(err)})
+
+    return {
+        "sets": names,
+        "copied": copied,
+        "pruned": pruned,
+        "failed": failed,
+    }
 
 
 def dhash_file(path: str | Path) -> int | None:
@@ -426,8 +556,8 @@ def record_plan_results(
 ) -> dict[str, Any]:
     """Update manifest entries from a load plan and its upload results.
 
-    Entries for files no longer in the folder are kept, so removing a photo
-    from a set and later putting it back restores its matte.
+    Entries for files no longer in the folder are kept here; the Refresh
+    photo sets button prunes them (see sync_manifests).
     """
     entries = manifest.setdefault("photos", {})
     for item in planned:

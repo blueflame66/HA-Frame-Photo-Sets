@@ -34,7 +34,12 @@ save_mattes:
 
 refresh:
   name: Refresh photo sets
-  description: Rescan the root folder for set subdirectories.
+  description: >-
+    Rescan the root folder for set subdirectories, then reconcile every
+    set's frame.json: a new file (no entry in its own set's frame.json)
+    inherits the entry for the same file contents from another set's
+    frame.json when one exists, and entries for files no longer in their
+    folder are then removed.
 
 clean_set:
   name: Clean Photos in Photoset
