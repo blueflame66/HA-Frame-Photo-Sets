@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.2
+
+- Brand icon (Frame TV with sunset and palm tree) in
+  custom_components/frame_photo_sets/brand/, shown by Home Assistant
+  2026.3+ on Devices & Services and the device page.
+
 ## 0.6.1
 
 - Fix AI names being prefixed with "Photo - " when the artist has
