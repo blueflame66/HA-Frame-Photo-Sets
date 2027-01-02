@@ -105,26 +105,31 @@ set list; it never touches `frame.json`.
 
 With **Show Frame Sets in the sidebar** on (the default; turn it off in
 the integration's Configure options), Home Assistant's sidebar gains a
-**Frame Sets** panel showing the artwork currently on the Frame, with
-its matte and photo filter, and three pull-downs underneath: matte
-type, matte colour, and photo filter.
+**Frame Sets** panel showing the artwork currently on the Frame inside
+its matte. Below the artwork, the photoset in use is highlighted, with
+the file name and matte, an editable file-name field, and pull-downs
+for matte type and matte colour.
 
-- The matte type/colour options come from the TV itself
+- Changing the file name renames the file in the photoset folder and
+  moves its `frame.json` entry at once. The extension must stay the
+  same, and an existing file or entry is never overwritten.
+- Changing the matte type or colour applies it on the TV and updates
+  the photoset's `frame.json` entry immediately, so the next load
+  keeps it. Matte options come from the TV itself
   (`art_get_matte_list`), and changes go through SamsungTV Smart's own
-  matte select entities where available, so the panel re-displays the
-  artwork with the new frame straight away. Matte changes apply to the
-  TV only — press **Save mattes to folder** to keep one in the set's
-  `frame.json`.
-- The photo filter options are the TV's own list
-  (`art_get_photo_filter_list`; on a 2024 Frame: None, Aqua, ArtDeco,
-  Ink, Wash, Pastel, Feuve) and changes use `art_set_photo_filter`.
-  The TV does not report which filter is currently applied, so the
-  pull-down shows "Not reported by the TV" until you set one from the
-  panel; after that it remembers the filter per artwork. A filter
-  changed on the TV itself won't be reflected.
-- The preview matte and filter are approximations of what the TV
-  shows. The panel refreshes itself while open, including when the
-  slideshow moves to the next artwork.
+  matte select entities where available, so the artwork re-displays
+  with the new frame straight away.
+- The **Rotation** section shows whether the slideshow is active, and
+  lets you set the rotation frequency (every 3 or 15 minutes, hourly,
+  12-hourly, daily, weekly) and whether photos rotate shuffled or in
+  order, with **Apply rotation** and **Stop rotation** buttons.
+  Rotation runs over My Photos and is recorded in the loaded set's
+  `frame.json`, so the next load of the set re-applies it (stopping
+  records it stopped).
+- The preview matte is an approximation. The panel refreshes itself
+  while open, including when rotation moves to the next artwork; a
+  matte or rename is refused if the artwork changed since it was
+  shown, rather than applied to the wrong picture.
 
 ## Matte round-trip
 

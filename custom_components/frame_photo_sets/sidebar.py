@@ -68,35 +68,50 @@ def parse_matte_list(
     return types, colours
 
 
-def parse_filter_list(result: dict[str, Any]) -> list[str]:
-    """Normalise an art_get_photo_filter_list response to filter ids.
+# Rotation (slideshow) durations the Frame accepts, as service preset
+# ids, with the interval in minutes the TV reports back.  The TV only
+# accepts these presets; other values are silently ignored by it
+# (verified in SamsungTV Smart's art_set_slideshow read-back).
+ROTATION_DURATIONS: list[tuple[str, int]] = [
+    ("3min", 3),
+    ("15min", 15),
+    ("1h", 60),
+    ("12h", 720),
+    ("1d", 1440),
+    ("7d", 10080),
+]
 
-    The TV's own list is authoritative (Glenn's Frame reports None,
-    Aqua, ArtDeco, Ink, Wash, Pastel, Feuve) — it does not match the
-    generic options in SamsungTV Smart's service selector, so never
-    substitute those.  Ids keep the TV's spelling/case for sending back.
+
+def parse_slideshow(
+    status: Any, slideshow_type: Any = None, category_id: Any = None
+) -> dict[str, Any]:
+    """Normalise the Frame Art sensor's slideshow attributes.
+
+    ``slideshow_status`` is the interval in minutes as a string, or
+    "off"; ``slideshow_type`` is "shuffleslideshow" for shuffle and
+    "slideshow" for in-order.  Both are absent when rotation is off.
     """
-    filters: list[str] = []
-    for item in result.get("filters") or []:
-        value = item.get("filter_id") if isinstance(item, dict) else item
-        if value and str(value) not in filters:
-            filters.append(str(value))
-    return filters
-
-
-def reported_filter(payload: dict[str, Any]) -> str | None:
-    """The photo filter a TV payload reports, if it reports one at all.
-
-    get_current_artwork and art_available carry no filter field on
-    Glenn's Frame (verified Jan 2, 2027), so this is normally None and
-    the sidebar falls back to the last filter it set itself.  Other
-    firmwares may include one of these keys.
-    """
-    for key in ("filter_id", "photo_filter", "filter"):
-        value = payload.get(key)
-        if value:
-            return str(value)
-    return None
+    text = str(status or "").strip().lower()
+    minutes: int | None = None
+    if text and text != "off":
+        try:
+            minutes = int(float(text))
+        except ValueError:
+            minutes = None
+    active = bool(minutes and minutes > 0)
+    duration = None
+    if active:
+        duration = next(
+            (preset for preset, mins in ROTATION_DURATIONS if mins == minutes),
+            f"{minutes}min",
+        )
+    return {
+        "active": active,
+        "duration": duration,
+        "duration_minutes": minutes if active else None,
+        "shuffle": str(slideshow_type or "").lower() == "shuffleslideshow",
+        "category_id": str(category_id) if category_id else None,
+    }
 
 
 def classify_sibling(unique_id: str, domain: str) -> str | None:

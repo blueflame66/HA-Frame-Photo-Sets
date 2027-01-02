@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.7.1
+
+- Frame Sets sidebar: the photo filter is gone — no filter shown on
+  the current artwork and no filter pull-down.
+- The photoset in use is highlighted below the artwork, with an
+  editable file-name field: renaming renames the file in the photoset
+  folder and moves its frame.json entry immediately (extension must
+  stay the same, nothing is overwritten).
+- Matte type/colour changes now update the photoset's frame.json
+  entry immediately as well as applying on the TV.
+- New Rotation section: shows whether the slideshow is active, with
+  rotation frequency and shuffle/in-order pull-downs and Apply
+  rotation / Stop rotation buttons. Rotation is recorded in the
+  loaded set's frame.json, so the next load re-applies it.
+
 ## 0.7.0
 
 - Frame Sets sidebar panel: a "Show Frame Sets in the sidebar" switch

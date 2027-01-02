@@ -173,6 +173,120 @@ def save_manifest(folder: str | Path, manifest: dict[str, Any]) -> None:
             pass
         raise
 
+def validate_new_filename(old_filename: str, new_filename: Any) -> str:
+    """Validate a rename target for a photo in a set folder.
+
+    The extension must stay the same: renaming Photo.jpg to Photo.png
+    would leave the file contents lying about their format.  The stem
+    may be anything else reasonable, including names outside the
+    Art/Photo convention (fixing such a name by hand is a main use).
+    """
+    value = str(new_filename or "").strip()
+    if not value or value in {".", ".."}:
+        raise FrameSetsError("File name may not be empty")
+    if "/" in value or "\\" in value or "\x00" in value:
+        raise FrameSetsError(f"Invalid file name: {value!r}")
+    if value.startswith("."):
+        raise FrameSetsError(f"File name may not start with '.': {value!r}")
+    old_suffix = Path(old_filename).suffix.lower()
+    if Path(value).suffix.lower() != old_suffix:
+        raise FrameSetsError(
+            f"File name must keep the {old_suffix} extension: {value!r}"
+        )
+    if not Path(value).stem.strip():
+        raise FrameSetsError(f"Invalid file name: {value!r}")
+    if len(value) > 255:
+        raise FrameSetsError("File name is too long (255 characters max)")
+    return value
+
+
+def rename_photo(
+    root: str | Path, set_name: str, old_filename: str, new_filename: Any
+) -> dict[str, str]:
+    """Rename a photo file in a set and move its frame.json entry.
+
+    Refuses to overwrite an existing file or entry.  If writing the
+    manifest fails after the rename, the file is renamed back.
+    """
+    name = validate_set_name(set_name)
+    folder = Path(root) / name
+    new_name = validate_new_filename(old_filename, new_filename)
+    if new_name == old_filename:
+        return {"set": name, "filename": old_filename, "renamed": False}
+    source = folder / old_filename
+    target = folder / new_name
+    if not source.is_file():
+        raise FrameSetsError(f"Photo file does not exist: {source}")
+    if target.exists():
+        raise FrameSetsError(f"A file named {new_name!r} already exists in {name}")
+    manifest = load_manifest(folder)
+    entries = manifest.setdefault("photos", {})
+    if new_name in entries:
+        raise FrameSetsError(
+            f"frame.json in {name} already has an entry for {new_name!r}"
+        )
+    try:
+        source.rename(target)
+    except OSError as err:
+        raise FrameSetsError(f"Cannot rename {source}: {err}") from err
+    if old_filename in entries:
+        entries[new_name] = entries.pop(old_filename)
+        try:
+            save_manifest(folder, manifest)
+        except OSError as err:
+            try:
+                target.rename(source)
+            except OSError:
+                pass
+            raise FrameSetsError(
+                f"Renamed the file but could not update frame.json in "
+                f"{name}: {err}"
+            ) from err
+    return {"set": name, "filename": new_name, "renamed": True}
+
+
+def update_entry_matte(
+    root: str | Path,
+    set_name: str,
+    filename: str,
+    matte_id: str,
+    portrait_matte_id: str | None = None,
+) -> bool:
+    """Write a photo's matte into its set's frame.json entry.
+
+    Returns False when the photo has no entry to update (nothing is
+    created: an entry without a content id/hash would be half a record).
+    """
+    name = validate_set_name(set_name)
+    folder = Path(root) / name
+    manifest = load_manifest(folder)
+    entry = manifest.get("photos", {}).get(filename)
+    if entry is None:
+        return False
+    entry["matte_id"] = validate_matte(matte_id, f"{name}/frame.json")
+    if portrait_matte_id:
+        entry["portrait_matte_id"] = validate_matte(
+            portrait_matte_id, f"{name}/frame.json"
+        )
+    save_manifest(folder, manifest)
+    return True
+
+
+def update_set_slideshow(
+    root: str | Path, set_name: str, duration: str, shuffle: bool
+) -> None:
+    """Record a set's rotation settings in its frame.json.
+
+    Load re-applies these, so rotation set from the sidebar survives
+    the next load of the set.  Duration "off" records a stopped
+    rotation the same way.
+    """
+    name = validate_set_name(set_name)
+    folder = Path(root) / name
+    manifest = load_manifest(folder)
+    manifest["slideshow"] = {"duration": str(duration), "shuffle": bool(shuffle)}
+    save_manifest(folder, manifest)
+
 
 def list_image_names(folder: str | Path) -> list[str]:
     """Sorted image filenames directly inside a set folder (no hashing)."""

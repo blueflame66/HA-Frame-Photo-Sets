@@ -48,11 +48,11 @@ from .const import (
 )
 from .sidebar import (
     MATTE_COLOUR_RGB,
+    ROTATION_DURATIONS,
     classify_sibling,
     fallback_sibling_ids,
-    parse_filter_list,
     parse_matte_list,
-    reported_filter,
+    parse_slideshow,
 )
 from .sets import (
     FrameSetsError,
@@ -66,10 +66,13 @@ from .sets import (
     plan_load,
     progress_percent,
     record_plan_results,
+    rename_photo,
     save_manifest,
     scan_set,
     split_matte_id,
     sync_manifests,
+    update_entry_matte,
+    update_set_slideshow,
     unwrap_service_response,
     validate_matte,
     validate_set_name,
@@ -109,14 +112,9 @@ class FrameSetsManager:
         self._default_matte_colour: str | None = None
         self._ai_task_entity: str | None = None
         self._ai_instructions: str | None = None
-        # Sidebar: last photo filter set from the panel, by content id.
-        # The TV does not report the current filter, so this is the only
-        # record of it; a filter changed on the TV itself is invisible.
-        self._photo_filters: dict[str, str] = {}
-        # Cached art_get_matte_list / art_get_photo_filter_list answers.
+        # Cached art_get_matte_list answer.
         self._matte_types: list[str] | None = None
         self._matte_colours: list[dict[str, Any]] | None = None
-        self._photo_filter_options: list[str] | None = None
 
     # -- configuration -----------------------------------------------------
     @property
@@ -223,10 +221,6 @@ class FrameSetsManager:
             PREVIOUS_DEFAULT_AI_INSTRUCTIONS,
         ):
             self._ai_instructions = stored["ai_instructions"]
-        if isinstance(stored.get("photo_filters"), dict):
-            self._photo_filters = {
-                str(k): str(v) for k, v in stored["photo_filters"].items()
-            }
         await self.async_refresh()
         self._unsub_refresh = async_track_time_interval(
             self.hass, self._async_periodic_refresh, _REFRESH_INTERVAL
@@ -251,7 +245,6 @@ class FrameSetsManager:
                 "default_matte_colour": self._default_matte_colour,
                 "ai_task_entity": self._ai_task_entity,
                 "ai_instructions": self._ai_instructions,
-                "photo_filters": self._photo_filters,
             }
         )
 
@@ -408,28 +401,19 @@ class FrameSetsManager:
             if self.hass.states.get(entity_id) is not None
         }
 
-    async def _async_sidebar_lists(self) -> None:
-        """Fetch and cache the TV's matte and photo-filter lists."""
-        if self._matte_types is None:
-            try:
-                result = await self._async_tv_call("art_get_matte_list", {})
-                types, colours = parse_matte_list(result)
-                if types:
-                    self._matte_types = types
-                if colours:
-                    self._matte_colours = colours
-            except (FrameSetsError, HomeAssistantError) as err:
-                _LOGGER.debug("Sidebar: matte list unavailable: %s", err)
-        if self._photo_filter_options is None:
-            try:
-                result = await self._async_tv_call(
-                    "art_get_photo_filter_list", {}
-                )
-                filters = parse_filter_list(result)
-                if filters:
-                    self._photo_filter_options = filters
-            except (FrameSetsError, HomeAssistantError) as err:
-                _LOGGER.debug("Sidebar: filter list unavailable: %s", err)
+    async def _async_matte_list(self) -> None:
+        """Fetch and cache the TV's matte types and colours."""
+        if self._matte_types is not None:
+            return
+        try:
+            result = await self._async_tv_call("art_get_matte_list", {})
+            types, colours = parse_matte_list(result)
+            if types:
+                self._matte_types = types
+            if colours:
+                self._matte_colours = colours
+        except (FrameSetsError, HomeAssistantError) as err:
+            _LOGGER.debug("Sidebar: matte list unavailable: %s", err)
 
     def _find_artwork_in_sets(
         self, content_id: str
@@ -449,15 +433,35 @@ class FrameSetsManager:
                     return {"set": name, "filename": filename}
         return None
 
+    def _rotation_defaults(self) -> tuple[str, bool]:
+        """Rotation duration/shuffle a load of the loaded set would apply."""
+        duration = self._config.get(
+            CONF_SLIDESHOW_DURATION, DEFAULT_SLIDESHOW_DURATION
+        )
+        shuffle = self._config.get(CONF_SLIDESHOW_SHUFFLE, True)
+        if self.loaded_set:
+            try:
+                manifest = load_manifest(Path(self.root_folder) / self.loaded_set)
+                slideshow = manifest.get("slideshow") or {}
+                duration = slideshow.get("duration", duration)
+                shuffle = slideshow.get("shuffle", shuffle)
+            except FrameSetsError:
+                pass
+        if str(duration).lower() == "off" or duration not in [
+            preset for preset, _ in ROTATION_DURATIONS
+        ]:
+            duration = DEFAULT_SLIDESHOW_DURATION
+        return str(duration), bool(shuffle)
+
     async def async_sidebar_state(
         self, *, refresh: bool = False
     ) -> dict[str, Any]:
         """Everything the Frame Sets panel shows, in one payload.
 
-        With refresh, the current artwork and the matte/filter lists are
-        read from the TV (SamsungTV Smart services).  Without it, the
-        Frame Art sensor's published current artwork is used, so the
-        panel can poll without adding TV traffic.
+        With refresh, the current artwork and matte list are read from
+        the TV (SamsungTV Smart services).  Without it, the Frame Art
+        sensor's published current artwork and slideshow status are
+        used, so the panel can poll without adding TV traffic.
         """
         siblings = self._samsung_siblings()
         sensor = self.hass.states.get(siblings.get("frame_art_sensor", ""))
@@ -471,7 +475,7 @@ class FrameSetsManager:
         current: dict[str, Any] = {}
         error: str | None = None
         if refresh:
-            await self._async_sidebar_lists()
+            await self._async_matte_list()
             try:
                 result = await self._async_tv_call("art_get_current", {})
                 current = result.get("current") or {}
@@ -504,17 +508,23 @@ class FrameSetsManager:
         if not image_url and media is not None:
             image_url = media.attributes.get("entity_picture")
 
-        photo_filter = reported_filter(current)
-        filter_source = "tv" if photo_filter else None
-        if photo_filter is None and content_id:
-            photo_filter = self._photo_filters.get(content_id)
-            filter_source = "sidebar" if photo_filter else None
-
         known = None
         if content_id:
             known = await self.hass.async_add_executor_job(
                 self._find_artwork_in_sets, content_id
             )
+
+        rotation = parse_slideshow(
+            sensor.attributes.get("slideshow_status") if sensor else None,
+            sensor.attributes.get("slideshow_type") if sensor else None,
+            sensor.attributes.get("slideshow_category_id") if sensor else None,
+        )
+        default_duration, default_shuffle = await self.hass.async_add_executor_job(
+            self._rotation_defaults
+        )
+        rotation["options"] = [preset for preset, _ in ROTATION_DURATIONS]
+        rotation["default_duration"] = default_duration
+        rotation["default_shuffle"] = default_shuffle
 
         matte_colours = self._matte_colours or [
             {"id": colour, "rgb": list(MATTE_COLOUR_RGB.get(colour, ()))}
@@ -533,22 +543,37 @@ class FrameSetsManager:
                 "portrait_matte_id": current.get("portrait_matte_id"),
                 "category_id": current.get("category_id"),
                 "content_type": current.get("content_type"),
-                "photo_filter": photo_filter,
-                "photo_filter_source": filter_source,
                 "image_url": image_url,
                 "set": known["set"] if known else None,
                 "filename": known["filename"] if known else None,
             },
             "matte_types": self._matte_types or list(MATTE_TYPES),
             "matte_colours": matte_colours,
-            "photo_filters": self._photo_filter_options or [],
+            "rotation": rotation,
             "error": error,
         }
+
+    async def _async_sidebar_current(
+        self, content_id: str
+    ) -> dict[str, Any]:
+        """Fresh panel state, refusing if the artwork has moved on."""
+        state = await self.async_sidebar_state(refresh=True)
+        current = state["current"]
+        if not current["content_id"]:
+            raise HomeAssistantError(
+                "No current artwork on the Frame; is Art Mode on?"
+            )
+        if current["content_id"] != content_id:
+            raise HomeAssistantError(
+                "The artwork changed on the Frame (rotation?); "
+                "the panel has been refreshed"
+            )
+        return state
 
     async def _async_reselect(
         self, content_id: str, category_id: Any
     ) -> None:
-        """Re-display an artwork so a matte/filter change shows at once."""
+        """Re-display an artwork so a matte change shows at once."""
         data: dict[str, Any] = {
             "content_id": content_id,
             "show": True,
@@ -561,13 +586,14 @@ class FrameSetsManager:
     async def async_sidebar_set_matte(
         self, content_id: str, matte_type: str, matte_colour: str
     ) -> dict[str, Any]:
-        """Apply a matte type/colour to the artwork the panel is showing.
+        """Apply a matte type/colour and record it in frame.json at once.
 
         Prefers SamsungTV Smart's own matte select entities: they apply
         the matte and re-display the artwork (change_matte alone leaves
         the old frame on screen on 2024 Frames).  Falls back to the
-        art_change_matte service plus a re-select.  The matte is applied
-        to the TV only; Save mattes to folder keeps it in the set.
+        art_change_matte service plus a re-select.  Once the TV has the
+        new matte, the photoset's frame.json entry is updated
+        immediately, so the next load keeps it.
         """
         matte_type = str(matte_type or "").lower()
         matte_colour = str(matte_colour or "").lower()
@@ -581,17 +607,8 @@ class FrameSetsManager:
         if matte_type != "none" and matte_colour not in valid_colours:
             raise HomeAssistantError(f"Unknown matte colour: {matte_colour}")
 
-        state = await self.async_sidebar_state(refresh=True)
+        state = await self._async_sidebar_current(content_id)
         current = state["current"]
-        if not current["content_id"]:
-            raise HomeAssistantError(
-                "No current artwork on the Frame; is Art Mode on?"
-            )
-        if current["content_id"] != content_id:
-            raise HomeAssistantError(
-                "The artwork changed on the Frame (slideshow?); "
-                "the panel has been refreshed"
-            )
 
         siblings = self._samsung_siblings()
         type_select = siblings.get("matte_type_select")
@@ -620,47 +637,113 @@ class FrameSetsManager:
             if state["art_mode"] == "on":
                 await asyncio.sleep(1)
                 await self._async_reselect(content_id, current.get("category_id"))
-        return await self.async_sidebar_state(refresh=True)
-
-    async def async_sidebar_set_filter(
-        self, content_id: str, filter_id: str
-    ) -> dict[str, Any]:
-        """Apply a photo filter to an artwork and remember it.
-
-        The filter is a property of the artwork, so it is applied to the
-        artwork the panel showed even if the slideshow has since moved
-        on; the re-display only happens when it is still current.  The
-        TV does not report the current filter, so the panel's own record
-        (persisted here) is what the dropdown shows afterwards.
-        """
-        await self._async_sidebar_lists()
-        if self._photo_filter_options and filter_id not in (
-            self._photo_filter_options
-        ):
-            raise HomeAssistantError(f"Unknown photo filter: {filter_id}")
-        await self._async_tv_call(
-            "art_set_photo_filter",
-            {"content_id": content_id, "filter_id": filter_id},
-        )
-        self._photo_filters[content_id] = filter_id
-        while len(self._photo_filters) > 500:
-            self._photo_filters.pop(next(iter(self._photo_filters)))
-        await self._async_persist()
 
         state = await self.async_sidebar_state(refresh=True)
-        if (
-            state["current"]["content_id"] == content_id
-            and state["art_mode"] == "on"
-        ):
-            await asyncio.sleep(1)
+        state["json_updated"] = False
+        known_set = current.get("set")
+        known_filename = current.get("filename")
+        if known_set and known_filename:
+            new_matte_id = join_matte_id(matte_type, matte_colour)
+            portrait = state["current"].get("portrait_matte_id")
             try:
-                await self._async_reselect(
-                    content_id, state["current"].get("category_id")
+                state["json_updated"] = await self.hass.async_add_executor_job(
+                    update_entry_matte,
+                    self.root_folder,
+                    known_set,
+                    known_filename,
+                    new_matte_id,
+                    portrait,
                 )
-            except (FrameSetsError, HomeAssistantError) as err:
-                _LOGGER.debug("Sidebar: filter re-display failed: %s", err)
-            state = await self.async_sidebar_state(refresh=True)
+            except (FrameSetsError, OSError) as err:
+                raise HomeAssistantError(
+                    f"Matte applied on the TV, but updating frame.json in "
+                    f"{known_set} failed: {err}"
+                ) from err
+            state["json_set"] = known_set
         return state
+
+    async def async_sidebar_rename(
+        self, content_id: str, new_filename: str
+    ) -> dict[str, Any]:
+        """Rename the current artwork's file and its frame.json entry."""
+        state = await self._async_sidebar_current(content_id)
+        current = state["current"]
+        if not current.get("set") or not current.get("filename"):
+            raise HomeAssistantError(
+                "The current artwork is not in any photoset, "
+                "so there is no file to rename"
+            )
+        result = await self.hass.async_add_executor_job(
+            rename_photo,
+            self.root_folder,
+            current["set"],
+            current["filename"],
+            new_filename,
+        )
+        state = await self.async_sidebar_state(refresh=True)
+        state["json_updated"] = True
+        state["json_set"] = result["set"]
+        return state
+
+    async def async_sidebar_set_rotation(
+        self, duration: str, shuffle: bool
+    ) -> dict[str, Any]:
+        """Start rotation of My Photos at a frequency, shuffled or in order.
+
+        Recorded in the loaded set's frame.json, so the next load of
+        the set re-applies the same rotation.
+        """
+        if duration not in [preset for preset, _ in ROTATION_DURATIONS]:
+            raise HomeAssistantError(f"Unknown rotation frequency: {duration}")
+        await self._async_tv_call(
+            "art_set_slideshow",
+            {
+                "duration": duration,
+                "shuffle": bool(shuffle),
+                "category_id": 2,
+                "wake": True,
+            },
+        )
+        if self.loaded_set:
+            await self.hass.async_add_executor_job(
+                update_set_slideshow,
+                self.root_folder,
+                self.loaded_set,
+                duration,
+                bool(shuffle),
+            )
+        return await self.async_sidebar_state(refresh=True)
+
+    async def async_sidebar_stop_rotation(self) -> dict[str, Any]:
+        """Stop rotation, and record it stopped in the loaded set.
+
+        wake is off: stopping rotation must not pull the TV out of
+        whatever it is showing.  If Art Mode is off the TV is left
+        alone and rotation is already not running.
+        """
+        _, shuffle = await self.hass.async_add_executor_job(
+            self._rotation_defaults
+        )
+        await self._async_tv_call(
+            "art_set_slideshow",
+            {
+                "duration": "off",
+                "shuffle": shuffle,
+                "category_id": 2,
+                "wake": False,
+            },
+        )
+        # Recorded even if the TV was left alone (Art Mode off), so the
+        # next load of the set does not restart rotation.
+        if self.loaded_set:
+            await self.hass.async_add_executor_job(
+                update_set_slideshow,
+                self.root_folder,
+                self.loaded_set,
+                "off",
+                shuffle,
+            )
+        return await self.async_sidebar_state(refresh=True)
 
     # -- SamsungTV Smart service calls ---------------------------------------
     async def _async_tv_call(self, service: str, data: dict[str, Any]) -> dict[str, Any]:

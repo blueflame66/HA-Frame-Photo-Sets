@@ -483,27 +483,6 @@ def test_parse_matte_list_live_shape() -> None:
     ]
 
 
-def test_parse_filter_list_keeps_tv_spelling() -> None:
-    # Glenn's Frame reports these; they are not the generic selector
-    # options in SamsungTV Smart's services.yaml.
-    result = {"filters": [
-        {"filter_id": "None"}, {"filter_id": "Aqua"},
-        {"filter_id": "ArtDeco"}, {"filter_id": "Ink"},
-        {"filter_id": "Wash"}, {"filter_id": "Pastel"},
-        {"filter_id": "Feuve"},
-    ]}
-    assert sidebar.parse_filter_list(result) == [
-        "None", "Aqua", "ArtDeco", "Ink", "Wash", "Pastel", "Feuve",
-    ]
-    assert sidebar.parse_filter_list({}) == []
-
-
-def test_reported_filter_absent_on_current_firmware() -> None:
-    current = {"content_id": "MY_F0516", "matte_id": "flexible_navy"}
-    assert sidebar.reported_filter(current) is None
-    assert sidebar.reported_filter({"filter_id": "Ink"}) == "Ink"
-
-
 def test_classify_samsung_siblings() -> None:
     assert sidebar.classify_sibling("abc_matte_type", "select") == \
         "matte_type_select"
@@ -518,3 +497,76 @@ def test_classify_samsung_siblings() -> None:
         "media_player.living_room_frame_tv"
     )["matte_colour_select"] == \
         "select.living_room_frame_tv_matte_color"
+
+
+def test_parse_slideshow_sensor_attributes() -> None:
+    active = sidebar.parse_slideshow("3", "shuffleslideshow", "MY-C0002")
+    assert active == {
+        "active": True,
+        "duration": "3min",
+        "duration_minutes": 3,
+        "shuffle": True,
+        "category_id": "MY-C0002",
+    }
+    hourly = sidebar.parse_slideshow("60", "slideshow", "MY-C0002")
+    assert hourly["duration"] == "1h"
+    assert hourly["shuffle"] is False
+    off = sidebar.parse_slideshow("off", None, None)
+    assert off["active"] is False
+    assert off["duration"] is None
+    assert sidebar.parse_slideshow(None)["active"] is False
+
+
+def test_rename_photo_moves_file_and_entry(tmp_path: Path) -> None:
+    entry = _entry_for(b"pic", matte_id="flexible_navy")
+    _write_set(tmp_path, "West",
+               {"Photo - Art - C.M. Russell - X.jpg": b"pic"},
+               {"Photo - Art - C.M. Russell - X.jpg": entry})
+
+    result = sets.rename_photo(
+        tmp_path, "West",
+        "Photo - Art - C.M. Russell - X.jpg",
+        "Art - C.M. Russell - X.jpg",
+    )
+
+    assert result["renamed"] is True
+    assert (tmp_path / "West" / "Art - C.M. Russell - X.jpg").is_file()
+    assert not (tmp_path / "West" / "Photo - Art - C.M. Russell - X.jpg").exists()
+    photos = sets.load_manifest(tmp_path / "West")["photos"]
+    assert photos == {"Art - C.M. Russell - X.jpg": entry}
+
+
+def test_rename_photo_refuses_collisions_and_extension_change(
+        tmp_path: Path) -> None:
+    _write_set(tmp_path, "West",
+               {"a.jpg": b"one", "b.jpg": b"two"},
+               {"a.jpg": _entry_for(b"one")})
+    with pytest.raises(sets.FrameSetsError):
+        sets.rename_photo(tmp_path, "West", "a.jpg", "b.jpg")
+    with pytest.raises(sets.FrameSetsError):
+        sets.rename_photo(tmp_path, "West", "a.jpg", "a.png")
+    with pytest.raises(sets.FrameSetsError):
+        sets.rename_photo(tmp_path, "West", "a.jpg", "../a.jpg")
+    assert (tmp_path / "West" / "a.jpg").is_file()
+
+
+def test_update_entry_matte_and_set_slideshow(tmp_path: Path) -> None:
+    _write_set(tmp_path, "West", {"a.jpg": b"pic"},
+               {"a.jpg": _entry_for(b"pic", matte_id="flexible_navy")})
+
+    assert sets.update_entry_matte(
+        tmp_path, "West", "a.jpg", "modernthin_polar", "shadowbox_polar"
+    ) is True
+    entry = sets.load_manifest(tmp_path / "West")["photos"]["a.jpg"]
+    assert entry["matte_id"] == "modernthin_polar"
+    assert entry["portrait_matte_id"] == "shadowbox_polar"
+    # No entry, no half-record created.
+    assert sets.update_entry_matte(
+        tmp_path, "West", "missing.jpg", "modernthin_polar"
+    ) is False
+
+    sets.update_set_slideshow(tmp_path, "West", "15min", False)
+    manifest = sets.load_manifest(tmp_path / "West")
+    assert manifest["slideshow"] == {"duration": "15min", "shuffle": False}
+    sets.update_set_slideshow(tmp_path, "West", "off", False)
+    assert sets.load_manifest(tmp_path / "West")["slideshow"]["duration"] == "off"

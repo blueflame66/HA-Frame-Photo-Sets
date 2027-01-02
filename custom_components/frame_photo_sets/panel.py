@@ -3,9 +3,11 @@
 The panel itself is a dependency-free web component in www/, served as a
 static file.  It talks to the manager through three websocket commands:
 
-- frame_photo_sets/sidebar_state   current artwork, matte, filter, options
-- frame_photo_sets/set_matte       apply a matte type/colour
-- frame_photo_sets/set_photo_filter apply a photo filter
+- frame_photo_sets/sidebar_state   current artwork, matte, rotation, options
+- frame_photo_sets/set_matte       apply a matte type/colour (+ frame.json)
+- frame_photo_sets/rename_photo    rename the artwork's file (+ frame.json)
+- frame_photo_sets/set_rotation    start rotation at a frequency/order
+- frame_photo_sets/stop_rotation   stop rotation
 """
 
 from __future__ import annotations
@@ -27,7 +29,7 @@ from .sets import FrameSetsError
 _LOGGER = logging.getLogger(__name__)
 
 # Bump with the integration version so browsers fetch fresh panel JS.
-_PANEL_JS_VERSION = "0.7.0"
+_PANEL_JS_VERSION = "0.7.1"
 _STATIC_URL = f"/{DOMAIN}"
 _PANEL_REGISTERED = f"{DOMAIN}_panel_registered"
 _STATIC_REGISTERED = f"{DOMAIN}_static_registered"
@@ -128,21 +130,59 @@ def async_register_websocket(hass: HomeAssistant) -> None:
 
     @websocket_api.websocket_command(
         {
-            vol.Required("type"): f"{DOMAIN}/set_photo_filter",
+            vol.Required("type"): f"{DOMAIN}/rename_photo",
             vol.Required("content_id"): str,
-            vol.Required("filter_id"): str,
+            vol.Required("filename"): str,
         }
     )
     @websocket_api.async_response
-    async def _set_photo_filter(
+    async def _rename_photo(
         hass: HomeAssistant,
         connection: websocket_api.ActiveConnection,
         msg: dict[str, Any],
     ) -> None:
         try:
-            result = await _manager(hass).async_sidebar_set_filter(
-                msg["content_id"], msg["filter_id"]
+            result = await _manager(hass).async_sidebar_rename(
+                msg["content_id"], msg["filename"]
             )
+        except (FrameSetsError, HomeAssistantError) as err:
+            connection.send_error(msg["id"], "frame_sets_error", str(err))
+            return
+        connection.send_result(msg["id"], result)
+
+    @websocket_api.websocket_command(
+        {
+            vol.Required("type"): f"{DOMAIN}/set_rotation",
+            vol.Required("duration"): str,
+            vol.Required("shuffle"): bool,
+        }
+    )
+    @websocket_api.async_response
+    async def _set_rotation(
+        hass: HomeAssistant,
+        connection: websocket_api.ActiveConnection,
+        msg: dict[str, Any],
+    ) -> None:
+        try:
+            result = await _manager(hass).async_sidebar_set_rotation(
+                msg["duration"], bool(msg["shuffle"])
+            )
+        except (FrameSetsError, HomeAssistantError) as err:
+            connection.send_error(msg["id"], "frame_sets_error", str(err))
+            return
+        connection.send_result(msg["id"], result)
+
+    @websocket_api.websocket_command(
+        {vol.Required("type"): f"{DOMAIN}/stop_rotation"}
+    )
+    @websocket_api.async_response
+    async def _stop_rotation(
+        hass: HomeAssistant,
+        connection: websocket_api.ActiveConnection,
+        msg: dict[str, Any],
+    ) -> None:
+        try:
+            result = await _manager(hass).async_sidebar_stop_rotation()
         except (FrameSetsError, HomeAssistantError) as err:
             connection.send_error(msg["id"], "frame_sets_error", str(err))
             return
@@ -150,4 +190,6 @@ def async_register_websocket(hass: HomeAssistant) -> None:
 
     websocket_api.async_register_command(hass, _sidebar_state)
     websocket_api.async_register_command(hass, _set_matte)
-    websocket_api.async_register_command(hass, _set_photo_filter)
+    websocket_api.async_register_command(hass, _rename_photo)
+    websocket_api.async_register_command(hass, _set_rotation)
+    websocket_api.async_register_command(hass, _stop_rotation)
