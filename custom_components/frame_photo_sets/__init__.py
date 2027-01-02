@@ -11,6 +11,11 @@ from homeassistant.helpers import config_validation as cv
 
 from .const import DOMAIN
 from .manager import FrameSetsManager
+from .panel import (
+    async_register_sidebar,
+    async_register_websocket,
+    async_unregister_sidebar,
+)
 from .sets import FrameSetsError
 
 PLATFORMS = [Platform.SELECT, Platform.BUTTON, Platform.SENSOR, Platform.TEXT]
@@ -29,6 +34,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     entry.async_on_unload(entry.add_update_listener(_async_reload_entry))
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     _async_register_services(hass)
+    async_register_websocket(hass)
+    if manager.show_sidebar:
+        await async_register_sidebar(hass)
     return True
 
 
@@ -36,6 +44,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     manager: FrameSetsManager = hass.data[DOMAIN][entry.entry_id]
     unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unloaded:
+        async_unregister_sidebar(hass)
         await manager.async_unload()
         hass.data[DOMAIN].pop(entry.entry_id)
         if not hass.data[DOMAIN]:

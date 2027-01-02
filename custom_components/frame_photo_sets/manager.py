@@ -12,6 +12,7 @@ from typing import Any
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
@@ -31,10 +32,12 @@ from .const import (
     CONF_MEDIA_PLAYER,
     CONF_ROOT_FOLDER,
     CONF_SLIDESHOW_DURATION,
+    CONF_SHOW_SIDEBAR,
     CONF_SLIDESHOW_SHUFFLE,
     CONF_THROTTLE,
     DEFAULT_MATTE_ID,
     DEFAULT_ROOT_FOLDER,
+    DEFAULT_SHOW_SIDEBAR,
     DEFAULT_SLIDESHOW_DURATION,
     DEFAULT_THROTTLE,
     DOMAIN,
@@ -42,6 +45,14 @@ from .const import (
     MATTE_TYPES,
     MY_PHOTOS_CATEGORY,
     SAMSUNG_DOMAIN,
+)
+from .sidebar import (
+    MATTE_COLOUR_RGB,
+    classify_sibling,
+    fallback_sibling_ids,
+    parse_filter_list,
+    parse_matte_list,
+    reported_filter,
 )
 from .sets import (
     FrameSetsError,
@@ -98,6 +109,14 @@ class FrameSetsManager:
         self._default_matte_colour: str | None = None
         self._ai_task_entity: str | None = None
         self._ai_instructions: str | None = None
+        # Sidebar: last photo filter set from the panel, by content id.
+        # The TV does not report the current filter, so this is the only
+        # record of it; a filter changed on the TV itself is invisible.
+        self._photo_filters: dict[str, str] = {}
+        # Cached art_get_matte_list / art_get_photo_filter_list answers.
+        self._matte_types: list[str] | None = None
+        self._matte_colours: list[dict[str, Any]] | None = None
+        self._photo_filter_options: list[str] | None = None
 
     # -- configuration -----------------------------------------------------
     @property
@@ -111,6 +130,10 @@ class FrameSetsManager:
     @property
     def root_folder(self) -> str:
         return self._config.get(CONF_ROOT_FOLDER, DEFAULT_ROOT_FOLDER)
+
+    @property
+    def show_sidebar(self) -> bool:
+        return bool(self._config.get(CONF_SHOW_SIDEBAR, DEFAULT_SHOW_SIDEBAR))
 
     @property
     def _configured_default_matte(self) -> tuple[str, str]:
@@ -200,6 +223,10 @@ class FrameSetsManager:
             PREVIOUS_DEFAULT_AI_INSTRUCTIONS,
         ):
             self._ai_instructions = stored["ai_instructions"]
+        if isinstance(stored.get("photo_filters"), dict):
+            self._photo_filters = {
+                str(k): str(v) for k, v in stored["photo_filters"].items()
+            }
         await self.async_refresh()
         self._unsub_refresh = async_track_time_interval(
             self.hass, self._async_periodic_refresh, _REFRESH_INTERVAL
@@ -224,6 +251,7 @@ class FrameSetsManager:
                 "default_matte_colour": self._default_matte_colour,
                 "ai_task_entity": self._ai_task_entity,
                 "ai_instructions": self._ai_instructions,
+                "photo_filters": self._photo_filters,
             }
         )
 
@@ -351,6 +379,288 @@ class FrameSetsManager:
             finally:
                 self.busy = False
                 self._notify()
+
+    # -- Frame Sets sidebar ---------------------------------------------------
+    def _samsung_siblings(self) -> dict[str, str]:
+        """SamsungTV Smart sibling entities for the configured Frame.
+
+        Resolved through the entity registry (same config entry as the
+        media_player), with an entity-id guess as fallback.  Only
+        entities that currently exist in the state machine are returned.
+        """
+        siblings: dict[str, str] = {}
+        registry = er.async_get(self.hass)
+        media_entry = registry.async_get(self.media_player)
+        if media_entry is not None and media_entry.config_entry_id:
+            for entry in registry.entities.values():
+                if entry.config_entry_id != media_entry.config_entry_id:
+                    continue
+                if entry.platform != SAMSUNG_DOMAIN:
+                    continue
+                role = classify_sibling(entry.unique_id, entry.domain)
+                if role:
+                    siblings[role] = entry.entity_id
+        for role, entity_id in fallback_sibling_ids(self.media_player).items():
+            siblings.setdefault(role, entity_id)
+        return {
+            role: entity_id
+            for role, entity_id in siblings.items()
+            if self.hass.states.get(entity_id) is not None
+        }
+
+    async def _async_sidebar_lists(self) -> None:
+        """Fetch and cache the TV's matte and photo-filter lists."""
+        if self._matte_types is None:
+            try:
+                result = await self._async_tv_call("art_get_matte_list", {})
+                types, colours = parse_matte_list(result)
+                if types:
+                    self._matte_types = types
+                if colours:
+                    self._matte_colours = colours
+            except (FrameSetsError, HomeAssistantError) as err:
+                _LOGGER.debug("Sidebar: matte list unavailable: %s", err)
+        if self._photo_filter_options is None:
+            try:
+                result = await self._async_tv_call(
+                    "art_get_photo_filter_list", {}
+                )
+                filters = parse_filter_list(result)
+                if filters:
+                    self._photo_filter_options = filters
+            except (FrameSetsError, HomeAssistantError) as err:
+                _LOGGER.debug("Sidebar: filter list unavailable: %s", err)
+
+    def _find_artwork_in_sets(
+        self, content_id: str
+    ) -> dict[str, str] | None:
+        """Which set/filename a content id belongs to, loaded set first."""
+        root = Path(self.root_folder)
+        ordered = ([self.loaded_set] if self.loaded_set else []) + [
+            name for name in self.sets if name != self.loaded_set
+        ]
+        for name in ordered:
+            try:
+                manifest = load_manifest(root / name)
+            except FrameSetsError:
+                continue
+            for filename, entry in manifest.get("photos", {}).items():
+                if str(entry.get("content_id") or "") == content_id:
+                    return {"set": name, "filename": filename}
+        return None
+
+    async def async_sidebar_state(
+        self, *, refresh: bool = False
+    ) -> dict[str, Any]:
+        """Everything the Frame Sets panel shows, in one payload.
+
+        With refresh, the current artwork and the matte/filter lists are
+        read from the TV (SamsungTV Smart services).  Without it, the
+        Frame Art sensor's published current artwork is used, so the
+        panel can poll without adding TV traffic.
+        """
+        siblings = self._samsung_siblings()
+        sensor = self.hass.states.get(siblings.get("frame_art_sensor", ""))
+        media = self.hass.states.get(self.media_player)
+        art_mode = None
+        if media is not None:
+            art_mode = media.attributes.get("art_mode_status")
+        if sensor is not None and sensor.state in ("on", "off"):
+            art_mode = sensor.state
+
+        current: dict[str, Any] = {}
+        error: str | None = None
+        if refresh:
+            await self._async_sidebar_lists()
+            try:
+                result = await self._async_tv_call("art_get_current", {})
+                current = result.get("current") or {}
+            except (FrameSetsError, HomeAssistantError) as err:
+                error = str(err)
+        if not current and sensor is not None:
+            attrs = sensor.attributes
+            if attrs.get("current_content_id"):
+                current = {
+                    "content_id": attrs.get("current_content_id"),
+                    "matte_id": attrs.get("current_matte_id"),
+                    "category_id": attrs.get("current_category_id"),
+                    "content_type": attrs.get("current_content_type"),
+                }
+        if refresh and not current and error is None:
+            error = "The TV did not report a current artwork"
+
+        content_id = str(current.get("content_id") or "") or None
+        matte_id = str(current.get("matte_id") or "").lower() or None
+        matte_type, matte_colour = split_matte_id(matte_id)
+        if matte_id is None:
+            matte_type, matte_colour = None, None
+
+        image_url = None
+        camera = self.hass.states.get(siblings.get("artwork_camera", ""))
+        if camera is not None:
+            image_url = camera.attributes.get("entity_picture")
+        if not image_url and sensor is not None:
+            image_url = sensor.attributes.get("current_thumbnail_url")
+        if not image_url and media is not None:
+            image_url = media.attributes.get("entity_picture")
+
+        photo_filter = reported_filter(current)
+        filter_source = "tv" if photo_filter else None
+        if photo_filter is None and content_id:
+            photo_filter = self._photo_filters.get(content_id)
+            filter_source = "sidebar" if photo_filter else None
+
+        known = None
+        if content_id:
+            known = await self.hass.async_add_executor_job(
+                self._find_artwork_in_sets, content_id
+            )
+
+        matte_colours = self._matte_colours or [
+            {"id": colour, "rgb": list(MATTE_COLOUR_RGB.get(colour, ()))}
+            for colour in MATTE_COLOURS
+        ]
+        return {
+            "media_player": self.media_player,
+            "art_mode": art_mode,
+            "loaded_set": self.loaded_set,
+            "selected_set": self.selected_set,
+            "current": {
+                "content_id": content_id,
+                "matte_id": matte_id,
+                "matte_type": matte_type,
+                "matte_colour": matte_colour,
+                "portrait_matte_id": current.get("portrait_matte_id"),
+                "category_id": current.get("category_id"),
+                "content_type": current.get("content_type"),
+                "photo_filter": photo_filter,
+                "photo_filter_source": filter_source,
+                "image_url": image_url,
+                "set": known["set"] if known else None,
+                "filename": known["filename"] if known else None,
+            },
+            "matte_types": self._matte_types or list(MATTE_TYPES),
+            "matte_colours": matte_colours,
+            "photo_filters": self._photo_filter_options or [],
+            "error": error,
+        }
+
+    async def _async_reselect(
+        self, content_id: str, category_id: Any
+    ) -> None:
+        """Re-display an artwork so a matte/filter change shows at once."""
+        data: dict[str, Any] = {
+            "content_id": content_id,
+            "show": True,
+            "wake": False,
+        }
+        if category_id:
+            data["category_id"] = category_id
+        await self._async_tv_call("art_select_image", data)
+
+    async def async_sidebar_set_matte(
+        self, content_id: str, matte_type: str, matte_colour: str
+    ) -> dict[str, Any]:
+        """Apply a matte type/colour to the artwork the panel is showing.
+
+        Prefers SamsungTV Smart's own matte select entities: they apply
+        the matte and re-display the artwork (change_matte alone leaves
+        the old frame on screen on 2024 Frames).  Falls back to the
+        art_change_matte service plus a re-select.  The matte is applied
+        to the TV only; Save mattes to folder keeps it in the set.
+        """
+        matte_type = str(matte_type or "").lower()
+        matte_colour = str(matte_colour or "").lower()
+        if matte_type not in (self._matte_types or MATTE_TYPES):
+            raise HomeAssistantError(f"Unknown matte type: {matte_type}")
+        valid_colours = (
+            [colour["id"] for colour in self._matte_colours]
+            if self._matte_colours
+            else MATTE_COLOURS
+        )
+        if matte_type != "none" and matte_colour not in valid_colours:
+            raise HomeAssistantError(f"Unknown matte colour: {matte_colour}")
+
+        state = await self.async_sidebar_state(refresh=True)
+        current = state["current"]
+        if not current["content_id"]:
+            raise HomeAssistantError(
+                "No current artwork on the Frame; is Art Mode on?"
+            )
+        if current["content_id"] != content_id:
+            raise HomeAssistantError(
+                "The artwork changed on the Frame (slideshow?); "
+                "the panel has been refreshed"
+            )
+
+        siblings = self._samsung_siblings()
+        type_select = siblings.get("matte_type_select")
+        colour_select = siblings.get("matte_colour_select")
+        if type_select and (matte_type == "none" or colour_select):
+            if current["matte_type"] != matte_type:
+                await self.hass.services.async_call(
+                    "select",
+                    "select_option",
+                    {"entity_id": type_select, "option": matte_type},
+                    blocking=True,
+                )
+            if matte_type != "none" and current["matte_colour"] != matte_colour:
+                await self.hass.services.async_call(
+                    "select",
+                    "select_option",
+                    {"entity_id": colour_select, "option": matte_colour},
+                    blocking=True,
+                )
+        else:
+            matte_id = join_matte_id(matte_type, matte_colour)
+            await self._async_tv_call(
+                "art_change_matte",
+                {"content_id": content_id, "matte_id": matte_id, "wake": True},
+            )
+            if state["art_mode"] == "on":
+                await asyncio.sleep(1)
+                await self._async_reselect(content_id, current.get("category_id"))
+        return await self.async_sidebar_state(refresh=True)
+
+    async def async_sidebar_set_filter(
+        self, content_id: str, filter_id: str
+    ) -> dict[str, Any]:
+        """Apply a photo filter to an artwork and remember it.
+
+        The filter is a property of the artwork, so it is applied to the
+        artwork the panel showed even if the slideshow has since moved
+        on; the re-display only happens when it is still current.  The
+        TV does not report the current filter, so the panel's own record
+        (persisted here) is what the dropdown shows afterwards.
+        """
+        await self._async_sidebar_lists()
+        if self._photo_filter_options and filter_id not in (
+            self._photo_filter_options
+        ):
+            raise HomeAssistantError(f"Unknown photo filter: {filter_id}")
+        await self._async_tv_call(
+            "art_set_photo_filter",
+            {"content_id": content_id, "filter_id": filter_id},
+        )
+        self._photo_filters[content_id] = filter_id
+        while len(self._photo_filters) > 500:
+            self._photo_filters.pop(next(iter(self._photo_filters)))
+        await self._async_persist()
+
+        state = await self.async_sidebar_state(refresh=True)
+        if (
+            state["current"]["content_id"] == content_id
+            and state["art_mode"] == "on"
+        ):
+            await asyncio.sleep(1)
+            try:
+                await self._async_reselect(
+                    content_id, state["current"].get("category_id")
+                )
+            except (FrameSetsError, HomeAssistantError) as err:
+                _LOGGER.debug("Sidebar: filter re-display failed: %s", err)
+            state = await self.async_sidebar_state(refresh=True)
+        return state
 
     # -- SamsungTV Smart service calls ---------------------------------------
     async def _async_tv_call(self, service: str, data: dict[str, Any]) -> dict[str, Any]:

@@ -463,3 +463,58 @@ def test_sync_reports_corrupt_manifest_and_syncs_the_rest(
     assert result["pruned"] == [{"set": "Fine", "filename": "gone.jpg"}]
     # The corrupt manifest is never overwritten.
     assert (broken / "frame.json").read_text() == "{not json"
+
+
+import sidebar
+
+
+def test_parse_matte_list_live_shape() -> None:
+    types, colours = sidebar.parse_matte_list({
+        "matte_types": [{"matte_type": "none"}, {"matte_type": "flexible"}],
+        "matte_colors": [
+            {"color": "navy", "R": 39, "G": 53, "B": 74},
+            {"color": "polar"},
+        ],
+    })
+    assert types == ["none", "flexible"]
+    assert colours == [
+        {"id": "navy", "rgb": [39, 53, 74]},
+        {"id": "polar", "rgb": [232, 230, 231]},  # fallback RGB
+    ]
+
+
+def test_parse_filter_list_keeps_tv_spelling() -> None:
+    # Glenn's Frame reports these; they are not the generic selector
+    # options in SamsungTV Smart's services.yaml.
+    result = {"filters": [
+        {"filter_id": "None"}, {"filter_id": "Aqua"},
+        {"filter_id": "ArtDeco"}, {"filter_id": "Ink"},
+        {"filter_id": "Wash"}, {"filter_id": "Pastel"},
+        {"filter_id": "Feuve"},
+    ]}
+    assert sidebar.parse_filter_list(result) == [
+        "None", "Aqua", "ArtDeco", "Ink", "Wash", "Pastel", "Feuve",
+    ]
+    assert sidebar.parse_filter_list({}) == []
+
+
+def test_reported_filter_absent_on_current_firmware() -> None:
+    current = {"content_id": "MY_F0516", "matte_id": "flexible_navy"}
+    assert sidebar.reported_filter(current) is None
+    assert sidebar.reported_filter({"filter_id": "Ink"}) == "Ink"
+
+
+def test_classify_samsung_siblings() -> None:
+    assert sidebar.classify_sibling("abc_matte_type", "select") == \
+        "matte_type_select"
+    assert sidebar.classify_sibling("abc_matte_color", "select") == \
+        "matte_colour_select"
+    assert sidebar.classify_sibling("abc_frame_art", "sensor") == \
+        "frame_art_sensor"
+    assert sidebar.classify_sibling("abc_art_current", "camera") == \
+        "artwork_camera"
+    assert sidebar.classify_sibling("abc_matte_type", "sensor") is None
+    assert sidebar.fallback_sibling_ids(
+        "media_player.living_room_frame_tv"
+    )["matte_colour_select"] == \
+        "select.living_room_frame_tv_matte_color"

@@ -11,7 +11,8 @@
           "slideshow_duration": "Slideshow duration after loading a set",
           "slideshow_shuffle": "Shuffle slideshow",
           "throttle": "Delay between uploads",
-          "adopt_existing": "Recognise photos already on the TV by thumbnail match"
+          "adopt_existing": "Recognise photos already on the TV by thumbnail match",
+          "show_sidebar": "Show Frame Sets in the sidebar"
         }
       }
     },
@@ -36,7 +37,8 @@
           "slideshow_duration": "Slideshow duration after loading a set",
           "slideshow_shuffle": "Shuffle slideshow",
           "throttle": "Delay between uploads",
-          "adopt_existing": "Recognise photos already on the TV by thumbnail match"
+          "adopt_existing": "Recognise photos already on the TV by thumbnail match",
+          "show_sidebar": "Show Frame Sets in the sidebar"
         }
       }
     },

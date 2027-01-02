@@ -101,6 +101,31 @@ result (entries copied in, entries pruned, any failures) is in the
 the service. The automatic rescan every 5 minutes only refreshes the
 set list; it never touches `frame.json`.
 
+## Frame Sets sidebar
+
+With **Show Frame Sets in the sidebar** on (the default; turn it off in
+the integration's Configure options), Home Assistant's sidebar gains a
+**Frame Sets** panel showing the artwork currently on the Frame, with
+its matte and photo filter, and three pull-downs underneath: matte
+type, matte colour, and photo filter.
+
+- The matte type/colour options come from the TV itself
+  (`art_get_matte_list`), and changes go through SamsungTV Smart's own
+  matte select entities where available, so the panel re-displays the
+  artwork with the new frame straight away. Matte changes apply to the
+  TV only — press **Save mattes to folder** to keep one in the set's
+  `frame.json`.
+- The photo filter options are the TV's own list
+  (`art_get_photo_filter_list`; on a 2024 Frame: None, Aqua, ArtDeco,
+  Ink, Wash, Pastel, Feuve) and changes use `art_set_photo_filter`.
+  The TV does not report which filter is currently applied, so the
+  pull-down shows "Not reported by the TV" until you set one from the
+  panel; after that it remembers the filter per artwork. A filter
+  changed on the TV itself won't be reflected.
+- The preview matte and filter are approximations of what the TV
+  shows. The panel refreshes itself while open, including when the
+  slideshow moves to the next artwork.
+
 ## Matte round-trip
 
 - **Load** applies each photo's saved matte: uploaded photos are sent with
@@ -197,8 +222,9 @@ All return response data when called with a response variable.
 ## Options
 
 Root folder, default matte for new photos, slideshow duration/shuffle
-applied after a load, delay between uploads, and whether to adopt existing
-TV photos by thumbnail match. Per-set `frame.json` values override the
+applied after a load, delay between uploads, whether to adopt existing
+TV photos by thumbnail match, and whether to show the Frame Sets
+sidebar panel. Per-set `frame.json` values override the
 default matte and slideshow.
 
 ## Notes and limits

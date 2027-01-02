@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.7.0
+
+- Frame Sets sidebar panel: a "Show Frame Sets in the sidebar" switch
+  in the integration configuration (on by default) adds a Frame Sets
+  panel to Home Assistant's sidebar. It shows the artwork currently on
+  the Frame with its matte type, matte colour and photo filter, and a
+  pull-down for each underneath. Matte options come from the TV
+  (art_get_matte_list) and changes go through SamsungTV Smart's matte
+  select entities so the artwork re-displays with the new frame;
+  photo filter options are the TV's own list
+  (art_get_photo_filter_list) applied with art_set_photo_filter. The
+  TV does not report the current filter, so the panel remembers the
+  last filter it set per artwork. Matte changes apply to the TV only;
+  Save mattes to folder keeps one in the set.
+
 ## 0.6.5
 
 - Refresh photo sets frame.json reconciliation matches on filename

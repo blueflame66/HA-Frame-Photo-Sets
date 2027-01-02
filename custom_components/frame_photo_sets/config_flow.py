@@ -15,11 +15,13 @@ from .const import (
     CONF_DEFAULT_MATTE,
     CONF_MEDIA_PLAYER,
     CONF_ROOT_FOLDER,
+    CONF_SHOW_SIDEBAR,
     CONF_SLIDESHOW_DURATION,
     CONF_SLIDESHOW_SHUFFLE,
     CONF_THROTTLE,
     DEFAULT_MATTE_ID,
     DEFAULT_ROOT_FOLDER,
+    DEFAULT_SHOW_SIDEBAR,
     DEFAULT_SLIDESHOW_DURATION,
     DEFAULT_THROTTLE,
     DOMAIN,
@@ -68,6 +70,10 @@ def _schema(defaults: dict[str, Any]) -> vol.Schema:
             vol.Required(
                 CONF_ADOPT_EXISTING,
                 default=defaults.get(CONF_ADOPT_EXISTING, True),
+            ): selector.BooleanSelector(),
+            vol.Required(
+                CONF_SHOW_SIDEBAR,
+                default=defaults.get(CONF_SHOW_SIDEBAR, DEFAULT_SHOW_SIDEBAR),
             ): selector.BooleanSelector(),
         }
     )
